@@ -1,0 +1,4 @@
+PASS smoothing step up/down, lower slew, hard stop, ceiling and invalid input
+PASS synthetic walking scenario 0: nonzero=1640 shaped descent=920
+PASS synthetic walking scenario 1: nonzero=1600 shaped descent=840
+PASS synthetic walking scenario 2: nonzero=1520 shaped descent=800

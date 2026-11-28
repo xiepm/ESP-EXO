@@ -2,8 +2,10 @@
 
 共享步态助力增加两级 15 ms 平滑、双向 60 N·m/s 普通变化率上限及提前速度收尾。保留相位直通、置信度诊断、相位许可旁路；停止、反向、真实故障和运动/力矩/功率上限优先。
 
+当前相位与完整助力链见[架构说明](../../docs/architecture/PHASE_AND_ASSIST_0_11_48.md)，使用流程见[网页操作说明](../../docs/web/WEB_OPERATION_GUIDE.md)。
+
 分析、论文来源及验证见 `../../docs/e-bgpo/ASSIST_SMOOTHING_0_11_48.md`。
 
-`flash_args` 的路径相对此目录：启动程序 0x0、分区表 0x8000、应用 0x10000。配置和 SHA256 见 sdkconfig、manifest.json。已烧录至 84:c7:bb:4a:90:e8，未擦除 NVS，未执行 START。设备版本与完整 ELF SHA256 读回一致，当前 IDLE、输出关闭。
+`flash_args` 的路径相对此目录：启动程序 0x0、分区表 0x8000、应用 0x10000。配置和 SHA256 见 sdkconfig、manifest.json。已烧录至 84:c7:bb:4a:90:e8，未擦除 NVS，未执行 START。设备版本与完整 ELF SHA256 读回一致，当次核验时为 IDLE、输出关闭。
 
 刷新网页并重新连接，重新保存并读回目标曲线，随后由操作者开始穿戴测试。合成测试的平滑收益不代表已经验证真人体感。
