@@ -50,7 +50,7 @@ static const char *TAG = "main";
 #define EXO_TWAI_RX_TASK_CORE 1
 
 /*
- * TWAI RX 任务只做三件事：等待一帧 -> 交给 RS01 驱动解码 -> 必要时打印异常。
+ * TWAI RX 任务只做三件事：等待一帧 -> 交给 RS01 驱动解码 -> 返回接收。日志由控制台排空。
  * portMAX_DELAY 表示没有 CAN 帧时让任务休眠等待，不会空转占满 CPU。
  * 本任务绝不生成运动目标，因此整个项目只有控制任务能够周期性发送运动命令。
  */
@@ -58,23 +58,11 @@ static void twai_rx_task(void *arg) {
 	/* rx_msg 是 ESP-IDF 对一帧 CAN 报文的描述：ID、长度、标志位和最多 8
 	 * 字节数据。 */
 	twai_message_t rx_msg;
-	/* 两个时间戳用于“限速打印”，避免坏帧很多时串口日志拖慢系统。 */
-	TickType_t last_invalid_log = 0;
-	TickType_t last_unhandled_log = 0;
-	TickType_t last_rx_error_log = 0;
-	bool rx_error_logged = false;
-	ESP_LOGI(TAG, "TWAI RX task started");
 
 	while (1) {
 		esp_err_t err = twai_receive(&rx_msg, portMAX_DELAY);
 		if (err != ESP_OK) {
-			/* 驱动异常若立即返回，必须让出CPU，不能高优先级空转刷串口。 */
-			const TickType_t now = xTaskGetTickCount();
-			if (!rx_error_logged || now - last_rx_error_log >= pdMS_TO_TICKS(1000)) {
-				ESP_LOGW(TAG, "RX error: %s", esp_err_to_name(err));
-				last_rx_error_log = now;
-				rx_error_logged = true;
-			}
+			rs01_defer_rx_error(err);
 			vTaskDelay(pdMS_TO_TICKS(10) > 0U ? pdMS_TO_TICKS(10) : 1U);
 			continue;
 		}
@@ -87,45 +75,9 @@ static void twai_rx_task(void *arg) {
 		exo_actuator_id_t actuator = EXO_ACTUATOR_COUNT;
 		rs01_rx_event_t event = rs01_process_can_frame(&rx_msg, &actuator);
 
-		if (event == RS01_RX_EVENT_FEEDBACK && actuator < EXO_ACTUATOR_COUNT) {
-			/*
-			 * 正常反馈在 rs01_process_can_frame()
-			 * 内已经写入线程安全快照，这里无需
-			 * 再复制或打印。保持快速返回循环，才能及时排空 100 Hz
-			 * 主动上报队列； 需要观察数据时再由 UART/BLE 按需读取快照。
-			 */
-		} else if (event == RS01_RX_EVENT_FAULT &&
-				   actuator < EXO_ACTUATOR_COUNT) {
-			rs01_feedback_snapshot_t feedback;
-			exo_can_node_id_t can_id = 0;
-			if (rs01_get_feedback(actuator, &feedback) &&
-				rs01_get_can_id(actuator, &can_id)) {
-				ESP_LOGW(TAG, "RS01 fault: id=%u fault=0x%08lX warning=0x%08lX",
-						 can_id, (unsigned long)feedback.fault_raw,
-						 (unsigned long)feedback.warning_raw);
-			}
-		} else if (event == RS01_RX_EVENT_INVALID) {
-			/* 帧格式不符合驱动约定：每秒最多提示一次，但内部统计仍逐帧累计。 */
-			TickType_t now = xTaskGetTickCount();
-			if ((now - last_invalid_log) >= pdMS_TO_TICKS(1000)) {
-				last_invalid_log = now;
-				ESP_LOGW(TAG,
-						 "Invalid RS01 frame: id=0x%08lX dlc=%u flags=0x%lx",
-						 (unsigned long)rx_msg.identifier,
-						 rx_msg.data_length_code, (unsigned long)rx_msg.flags);
-			}
-		} else if (event == RS01_RX_EVENT_NONE) {
-			/* 合法 CAN 帧但不是本项目当前处理的 RS01 消息，同样限制日志频率。
-			 */
-			TickType_t now = xTaskGetTickCount();
-			if ((now - last_unhandled_log) >= pdMS_TO_TICKS(1000)) {
-				last_unhandled_log = now;
-				ESP_LOGI(TAG,
-						 "Unhandled CAN frame: id=0x%08lX dlc=%u flags=0x%lx",
-						 (unsigned long)rx_msg.identifier,
-						 rx_msg.data_length_code, (unsigned long)rx_msg.flags);
-			}
-		}
+        /* Faults/counters are committed synchronously in the driver. Logging
+         * is queued there and drained by the low-priority console task. */
+        (void)event;
 	}
 }
 

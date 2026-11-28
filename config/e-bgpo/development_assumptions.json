@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "scope": "algorithm_development_only",
+  "source": "UNVALIDATED_INITIAL_ASSUMPTION",
+  "hardware_status": "PROVISIONAL_NOT_HARDWARE_CALIBRATED",
+  "deployment_validated": false,
+  "description": "These causal C defaults and offline selection rules are hypotheses. Public fitted values live in human_motion_parameters.json; hardware measurements only in hardware_calibration.json.",
+  "causal_observer": {
+    "filter_tau_s": 0.03,
+    "event_reversal_deg": 1.0,
+    "minimum_excursion_deg": 8.0,
+    "trend_velocity_deg_s": 5.0,
+    "minimum_period_s": 0.35,
+    "maximum_period_s": 3.0,
+    "period_ewma_alpha": 0.25,
+    "normalization_alpha": 0.25,
+    "radius_min": 0.15,
+    "radius_max": 3.0,
+    "single_event_correction_limit_cycle": 0.04,
+    "offset_rate_limit_cycle_s": 0.15,
+    "offset_tau_s": 0.2,
+    "event_geometry_disagreement_cycle": 0.2,
+    "feedback_age_limit_s": 0.05,
+    "sample_gap_limit_s": 0.05,
+    "position_jump_deg": 20.0,
+    "backward_phase_tolerance_cycle": 0.025,
+    "invalid_cycles_before_reacquisition": 2,
+    "period_timeout_multiplier": 1.5,
+    "sample_history_capacity": 2048,
+    "phase_history_capacity": 512,
+    "residual_window_samples": 64,
+    "three_point_equal_spacing_tolerance_us": 2,
+    "three_point_curvature_floor_deg": 1e-08,
+    "contra_squared_z_cap": 25,
+    "uncalibrated_difference_quality": 0.75,
+    "event_confidence_excursion_ratio": 2
+  },
+  "offline_reference": {
+    "peak_prominence_deg": 8.0,
+    "minimum_peak_distance_s": 0.3,
+    "eligible_hs_cycles_per_flex_cycle": [
+      0.5,
+      1.5
+    ],
+    "event_matching_tolerance_s": 0.1,
+    "portrait_template_bins": 64
+  },
+  "mapping_selection": {
+    "candidate_nodes": [
+      17,
+      33
+    ],
+    "minimum_validation_gain_cycle": 0.005,
+    "ambiguous_bin_p95_minus_p05_cycle": 0.25,
+    "minimum_coverage_fraction_of_M0": 0.9
+  },
+  "bench_tool_method_assumptions": {
+    "lag_search_limit_s": 0.25,
+    "abnormal_gap_multiple": 3.0,
+    "minimum_dynamic_samples": 20,
+    "minimum_velocity_std_for_lag_deg_s": 1e-06
+  }
+}

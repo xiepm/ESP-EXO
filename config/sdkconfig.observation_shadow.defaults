@@ -1,0 +1,5 @@
+# Apply to a separate build/config; does not change the deployed product config.
+CONFIG_EXO_OBSERVATION_SHADOW=y
+
+# Preserve diagnostic-only behavior for this preset.
+CONFIG_EXO_PHASE_ESTIMATOR_CONTROL=n

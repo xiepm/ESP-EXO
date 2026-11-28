@@ -1,7 +1,11 @@
 #ifndef EXO_ADAPTIVE_H
 #define EXO_ADAPTIVE_H
+#include "exo_gaussian_shape.h"
 #include <stdbool.h>
 #include <stdint.h>
+#include "exo_assist_motion.h"
+#include "exo_assist_smoother.h"
+#include "gait_estimator.h"
 /* 纯算法接口：人体屈髋为正，角度deg、速度deg/s、力矩N·m。
  * 不读时钟、不依赖RTOS/CAN，不分配内存。下标0=LEFT、1=RIGHT。 */
 #define EXO_ADAPTIVE_SCHEMA 1U
@@ -40,7 +44,7 @@ typedef struct {
      * 校正相位相对同侧周期时钟误差中绝对值最大的有符号值。 */
     uint32_t lock_reasons, lock_intervals;
     float lock_phase_error_rad, lock_frequency_error, lock_event_age_s;
-    int trend;
+    int trend, phase_trend;
     bool initialized, event, locked;
     /* Walking observer: causal angle derivative, no future samples. */
     float previous_angle_deg;
@@ -73,17 +77,34 @@ typedef enum {
 typedef struct {
     int64_t timestamp_us;
     uint32_t sequence, coordinate_epoch;
+    exo_gaussian_shape_t gaussian; /* Only the START-latched product curve. */
     uint64_t source_timestamp_us[2]; /* 0表示主机输入与采样时刻相同；真机保留异步源时间。 */
     float position_deg[2], velocity_deg_s[2], feedback_torque_nm[2];
     bool valid[2], feedback_torque_valid[2], emergency;
     /* 0禁止；只有显式START/调试授权可改变为新的非零代次，重锁定不改变此值。 */
     uint32_t permit_epoch;
+    /* Product walking uses the same estimate as GET_GAIT_STATUS/telemetry.
+     * Explicit presence prevents fallback to an unrelated oscillator when
+     * a reference expires. Legacy bench replay leaves this false. */
+    bool gait_reference_provided;
+    bool gait_diagnostic_provided; /* Product state authority; false only in legacy bench inputs. */
+    bool gait_phase_valid[2];
+    float gait_phase[2], gait_confidence[2];
+    exo_gait_side_diagnostic_t gait_diagnostic[2];
 } exo_adaptive_input_t;
 typedef struct {
     float raw_phase, corrected_phase, frequency_hz, period_s, confidence;
     float flex_nm, ext_nm, desired_nm, limited_nm, lambda;
     float profile_nm; /* Read-only diagnostic before walking direction gating. */
+    float amplitude_gain, speed_gain, motion_span_deg, motion_reference_deg, motion_speed_deg_s;
+    float motion_gain; /* Sole continuous amplitude/speed gain, not phase quality. */
+    /* Same-tick calculation stages, all torques in N*m. Raw includes configured
+     * overall/leg strength, but not startup, motion or phase gains. */
+    float raw_profile_nm, startup_nm, quality_nm, motion_nm;
+    float phase_gain, total_gain;
+    bool data_valid, direction_allowed;
     float event_phase_before, event_phase_after, phase_offset_rad;
+    uint32_t input_fault_detail; /* diagnostic predicates, independent of sticky rearm */
     uint32_t faults, accepted_events, rejected_events;
     uint32_t lock_reasons, lock_intervals;
     float lock_phase_error_rad, lock_frequency_error, lock_event_age_s, afo_residual;
@@ -101,18 +122,33 @@ typedef struct {
     exo_adaptive_config_t config;
     float previous_torque[2], lambda[2], previous_raw_phase[2];
     float transition_from[2], transition_elapsed[2], previous_desired[2];
+    bool transition_active[2]; /* Walking: only live configuration changes blend. */
     int64_t last_motion_us[2];
     uint32_t arm_event_counts[2];
     uint64_t source_timestamp_us[2];
     float source_position_deg[2], source_velocity_deg_s[2];
+    /* Latest fresh angle displacement / source interval, held across duplicate
+     * frames. Immediate reversal veto, independent of lagging filtered speed. */
+    float walking_angle_velocity_deg_s[2];
+    exo_assist_motion_t assist_motion[2];
+    exo_assist_smoother_t assist_smoother[2];
     bool was_locked[2], rearm_required[2], initialized;
     bool acquisition_seeded[2];
     /* Set once by the product adapter after init; never a wire parameter.
      * Phase readiness and an operating-window pause may reacquire within the
-     * existing permit. Input/time/emergency/configuration faults never do. */
+     * existing permit. Hard input/time/emergency/configuration faults never do. */
     bool walking_mode;
+    float walking_reference_span_deg[2]; /* Captured before first assisted stride. */
     int64_t velocity_pause_since_us[2];
     int64_t phase_pause_since_us[2];
+    /* Product-only recovery of a brief finite >1000 deg/s speed excursion.
+     * Output remains closed until 100 ms fresh in-range data AND a measured
+     * same-side origin after the excursion. Other hard faults still latch. */
+    int64_t walking_speed_fault_since_us[2];
+    int64_t walking_speed_recovery_after_us[2];
+    int64_t walking_speed_good_since_us[2];
+    int64_t timing_recovery_since_us, timing_good_since_us;
+    int64_t walking_permit_started_us; /* Require a measured origin after START. */
     uint32_t permit_epoch, coordinate_epoch, sequence, config_generation;
     int64_t timestamp_us;
 } exo_adaptive_engine_t;
@@ -120,6 +156,7 @@ typedef struct {
 exo_adaptive_config_t exo_adaptive_default_config(void);
 exo_adaptive_config_t exo_adaptive_walking_preset(void);
 exo_adaptive_config_t exo_adaptive_walking_preset_for_peak(float peak_nm);
+exo_adaptive_config_t exo_adaptive_standard_walking_preset_for_peak(float peak_nm);
 /* Explicit profile 1 for the bounded manual trial; never applied at boot. */
 exo_adaptive_config_t exo_adaptive_trial_preset(void);
 bool exo_adaptive_trial_preset_matches(const exo_adaptive_config_t *c);

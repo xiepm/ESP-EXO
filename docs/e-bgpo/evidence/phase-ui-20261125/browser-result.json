@@ -1,0 +1,15 @@
+{
+  "pass": true,
+  "hardware": false,
+  "checks": [
+    "A/B estimates inside existing gait chart",
+    "no diagnostic panel/buttons",
+    "only 5 phase pages",
+    "invalid geometry remains absent",
+    "mixed token clears stale estimates",
+    "disabled/waiting/old firmware",
+    "desktop/mobile",
+    "read only"
+  ],
+  "requests": 188
+}

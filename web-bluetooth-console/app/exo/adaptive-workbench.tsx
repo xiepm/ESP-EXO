@@ -61,7 +61,7 @@ export default function AdaptiveWorkbench({ onChartView }: { onChartView?: (view
     <p className="exo-operation-note">参数草稿只在本地编辑；下方USB采集由人工启动，只读取诊断记录。设备是否允许ACTIVE及其名义上限，请以上方本次连接的读回为准。</p>
     <AdaptiveCapture onChartView={onChartView} />
     <details className="exo-advanced"><summary>左右双高斯与AFO参数草稿</summary>
-      <p>默认双侧关闭、强度与力矩为0。数值上限是软件允许的编码范围，不能作为人体安全参数。恢复默认只影响本地草稿。</p>
+      <p>0.11.28 行走预设：伸髋峰约10%、屈髋峰约60%，使用与波形相同的估计相位和质量衰减；这不是通用助力处方。以下是独立的工程草稿，默认双侧关闭、强度与力矩为0。数值上限是软件允许的编码范围，不能作为人体安全参数。恢复默认只影响本地草稿。</p>
       <div className="exo-export-row">
         <label className="exo-adaptive-file">导入配置JSON<input aria-label="导入AFO配置JSON" type="file" accept=".json" onChange={e=>{void importConfig(e.target.files?.[0]);e.target.value="";}}/></label>
         <button className="exo-button ghost" onClick={()=>{configLoad.current++;setConfig(adaptiveDefaults());setMessage("本地草稿已恢复默认，设备参数未改变。");}}>恢复本地默认</button>
@@ -78,7 +78,7 @@ export default function AdaptiveWorkbench({ onChartView }: { onChartView?: (view
         })}</div>
       </fieldset>)}
       {!!errors.length && <div className="exo-adaptive-errors" role="alert"><strong>草稿未通过校验，导出已禁用</strong><ul>{errors.map(e=><li key={e}>{e}</li>)}</ul></div>}
-      <figure className="exo-adaptive-preview"><figcaption>双高斯规划曲线预览 · 左蓝 / 右橙 · 相位0为本侧最大屈髋峰</figcaption>
+      <figure className="exo-adaptive-preview"><figcaption>双高斯规划曲线预览 · 左蓝 / 右橙 · 旧试验草稿以屈髋峰为0；0.11.28行走模式以推算初始接触为0</figcaption>
         <svg viewBox="0 0 640 220" role="img" aria-label="本地双高斯规划曲线，不是实测助力">
           <line x1="45" y1="110" x2="620" y2="110" stroke="#bacbd1"/><line x1="45" y1="20" x2="45" y2="195" stroke="#bacbd1"/>
           <text x="45" y="15" fontSize="12">±{scale.toFixed(3)} N·m</text><text x="40" y="215" fontSize="12">0</text><text x="585" y="215" fontSize="12">1周期</text>
@@ -95,7 +95,7 @@ export default function AdaptiveWorkbench({ onChartView }: { onChartView?: (view
       <p className="exo-operation-note">配置.bin不是固件，不能刷入应用区。命令清单首条恢复自适应RAM默认值，需在IDLE逐条执行并核对返回；不含START、归零或NVS保存。导出本身不会连接设备。</p>
     </details>
     <details className="exo-advanced" open><summary>AFO日志查看 · 与原HIP_EVENT_TBE分开</summary>
-      <p>导入adaptive_monitor生成的CSV或UART原始.log；保留采样时间和丢弃计数。主页面原步态相位来自HIP_EVENT_TBE，不是本面板的AFO相位。</p>
+      <p>导入adaptive_monitor生成的CSV或UART原始.log；保留采样时间和丢弃计数。主页面步态相位来自固件当前的控制相位估计器；本面板展示独立的 AFO 日志。</p>
       <label className="exo-adaptive-file">导入AFO日志<input aria-label="导入AFO日志" type="file" accept=".csv,.log,.txt" onChange={e=>{void importLog(e.target.files?.[0]);e.target.value="";}}/></label>
       {chartError && <p role="alert">{chartError}</p>}
       {chart && onChartView && <button className="exo-button secondary" onClick={() => onChartView({ source: chart, live: false })}>在实时数据中查看此历史图</button>}

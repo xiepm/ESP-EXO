@@ -25,6 +25,7 @@ typedef struct {
     bool mag_fusion_enabled;
     bool mag_fused;
     bool yaw_magnetic_reference;
+    uint32_t calibration_epoch; /* explicit reset/config generation, plus discontinuities below */
     uint32_t updates;
     uint32_t calibration_samples;
     uint32_t calibration_progress_pct;

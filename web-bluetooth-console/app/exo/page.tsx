@@ -1,4 +1,8 @@
 "use client";
+import { TelemetryWatchdog } from "@/lib/exo-telemetry-watchdog";
+import { TelemetryCaptureBuffer } from "@/lib/exo-telemetry-buffer";
+import {supportsTelemetryBatch,supportsControlHealth} from "@/lib/exo-telemetry-capabilities";
+import { gaitOriginForFirmware, GAIT_PHASE_REFERENCE } from "@/lib/exo-gait-convention";
 
 import {
   type AckResponse,
@@ -54,12 +58,9 @@ import {
   supportsAdaptiveBenchActive,
   adaptiveNominalMaximumNm,
   supportsAdaptiveAssistMode,
-  assistExecutionStateNames,
-  assistModeNames,
   assistUnavailableReasonDescriptions,
   blockReasonDescriptions,
   blockReasonNames,
-  controlModeNames,
   directionTeachFailureDescriptions,
   encodeControlConfigPayload,
   encodeAssistConfigPayload,
@@ -68,9 +69,8 @@ import {
   encodeJointCommandPayload,
   encodeTelemetryStartPayload,
   encodeRequest,
-  parseTelemetryPacket,
+  parseTelemetryNotification,
   parseResponse,
-  referenceSourceNames,
   stateNames,
   toHex,
 } from "@/lib/exo-ble-protocol";
@@ -80,6 +80,7 @@ import {
   PREFERRED_FIRMWARE_VERSION,
   assessDeviceCompatibility,
 } from "@/lib/exo-device-compatibility";
+import {supportsAssistDiagnostic} from "@/lib/exo-assist-diagnostic";
 import { isLogNearBottom } from "@/lib/exo-log-scroll";
 import { captureAndVerifyBothZeros, supportsAtomicZeroCapture, supportsPersistentCalibration,
   persistentZeroReadiness, assertPersistedZeroPair } from "@/lib/exo-zero-calibration";
@@ -94,14 +95,17 @@ import {
   telemetrySamplesToCsv,
   telemetrySamplesToJsonl,
 } from "@/lib/exo-telemetry-stream";
+import { enqueueBleOperation, readWithBusyRetry, responseOfKind } from "@/lib/exo-ble-transport";
 import Link from "next/link";
 import GaitHistory from "./gait-history";
 import TelemetryScope from "./telemetry-scope";
+import BodyScope from "./body-scope";
+import {readBleImuCycle,attitudePollDelay} from "@/lib/exo-ble-imu";
 import { WalkRecordingPanel, useWalkRecording } from "./walk-recording";
-import type { WalkRecorder } from "@/lib/exo-walk-recording";
-import AdaptiveWorkbench from "./adaptive-workbench";
-import AdaptiveDirectionChart from "./adaptive-direction-chart";
-import type { AdaptiveChartView } from "@/lib/exo-adaptive-chart";
+import { RecordingPlaybackPanel, useRecordingPlayback } from "./recording-playback";
+import type { WalkRecorder, RecordingMeta } from "@/lib/exo-walk-recording";
+import GaussianTuning from "./gaussian-tuning";
+import {gaussianDefaults,gaussianMaximum,gaussianSidePayload,gaussianReadbackMatches,supportsGaussianDevice,type GaussianDraft} from "@/lib/exo-gaussian-tuning";
 import { supportsAdaptive } from "@/lib/exo-adaptive";
 import { SCOPE_BUFFER_SAMPLES, WALKING_SCOPE_MASK, scopeReceptionState, shouldStartScope } from "@/lib/exo-scope";
 import {
@@ -330,9 +334,9 @@ function describeConnectFailure(stage: ConnectStage, caught: unknown): string {
       }
       return `已建立 GATT，但没有发现 ESP-EXO Product Service；请核对所选设备和固件版本。${browserDetail}`;
     case "characteristics":
-      return `已发现 Product Service，但 Command / Response 特征不完整。${browserDetail}`;
+      return `产品特征读取失败，请点击“重试已选设备”。${browserDetail}`;
     case "notify":
-      return `已找到产品特征，但订阅 Response Notify 失败。${browserDetail}`;
+      return `蓝牙通知订阅失败，请点击“重试已选设备”。${browserDetail}`;
     case "handshake":
       return `BLE 通道已建立，但设备身份或初始状态读取失败；操作仍保持锁定。${browserDetail}`;
     default:
@@ -419,7 +423,10 @@ function responseSummary(response: ExoBleResponse): string {
     return `TELEMETRY ${response.streaming ? "STREAMING" : "STOPPED"}，${response.rateHz} Hz，mask=${formatHexMask(response.channelMask)}，stream=${response.streamSequence}`;
   }
   if (response.kind === "canStatus") return `CAN ${response.stateName}, TEC=${response.txErrorCounter}, REC=${response.rxErrorCounter}, bus_errors=${response.busErrorCount}`;
+  if (response.kind === "motionObservation") return `第一层观测 page=${response.page} snapshot=${response.token}`;
+  if (response.kind === "assistChain") return `链路 side=${response.side} page=${response.page} snapshot=${response.token}`;
   if (response.kind === "afoStatus") return `AFO ${response.side===Side.LEFT?"LEFT":"RIGHT"} ${afoFaultDescription(response.faults)}；首次故障=${response.firstPresent?response.firstFaults:"无"}`;
+  if (response.kind === "gaussian") return `GAUSSIAN page=${response.page} generation=${response.generation} valid=${Boolean(response.flags&4)}`;
   if (response.kind === "boardSensor") return `IMU page=${response.page} valid=${response.valid} age=${response.ageMs}ms`;
   if (response.kind === "directionPreview") return `DIRECTION side=${response.side} token=${response.token} result=${response.result} baseline=${response.baselineDegrees} raw=${response.rawPositionDegrees} age=${response.feedbackAgeMs}ms`;
   if (response.kind === "calibrationStatus") {
@@ -430,16 +437,6 @@ function responseSummary(response: ExoBleResponse): string {
   }
   const side = response.side === Side.LEFT ? "LEFT" : "RIGHT";
   return `${side} q=${response.positionDegrees.toFixed(2)}°，dq=${response.velocityDegreesPerSecond.toFixed(2)}°/s，age=${response.feedbackAgeMs} ms`;
-}
-
-function responseOfKind<K extends ExoBleResponse["kind"]>(
-  response: ExoBleResponse,
-  kind: K,
-): Extract<ExoBleResponse, { kind: K }> {
-  if (response.kind !== kind) {
-    throw new Error(`设备返回了 ${response.kind}，但当前操作需要 ${kind}`);
-  }
-  return response as Extract<ExoBleResponse, { kind: K }>;
 }
 
 function formatBootId(bootId: number | undefined): string {
@@ -510,51 +507,6 @@ function formatHexMask(value: number | undefined, width = 4): string {
     : `0x${value.toString(16).padStart(width, "0").toUpperCase()}`;
 }
 
-function defaultStrategyIdForMode(mode: number): string {
-  switch (mode) {
-    case AssistMode.TRANSPARENT:
-      return "1";
-    case AssistMode.ACTIVE_PHASE:
-      return "2";
-    case AssistMode.ANGLE_THRESHOLD:
-      return "4";
-    case AssistMode.ADAPTIVE_GAUSSIAN:
-      return "5";
-    case AssistMode.ASSIST_AS_NEEDED:
-      return "3";
-    default:
-      return "0";
-  }
-}
-
-function assistUnavailableReasonLabel(
-  config: AssistConfigResponse | null,
-): string {
-  if (!config) return "—";
-  const description = assistUnavailableReasonDescriptions[config.unavailableReason];
-  return description
-    ? `${description}（${config.unavailableReasonName}）`
-    : config.unavailableReasonName;
-}
-
-function sensorMaskDescription(
-  decoded: AssistConfigResponse["decodedAvailableSensorMask"] | undefined,
-): string {
-  if (!decoded) return "—";
-  const names = [
-    decoded.leftHipKinematics && "左髋运动学",
-    decoded.rightHipKinematics && "右髋运动学",
-    decoded.leftMotorTorqueEstimate && "左电机估算力矩",
-    decoded.rightMotorTorqueEstimate && "右电机估算力矩",
-    decoded.lowerLimbImu && "下肢 IMU",
-    decoded.footContact && "足接触",
-    decoded.interactionTorque && "交互力矩",
-    decoded.semg && "sEMG",
-  ].filter(Boolean);
-  if (decoded.unknown) names.push(`未知位 ${formatHexMask(decoded.unknown)}`);
-  return names.length ? names.join("、") : "无";
-}
-
 function jointCommandFromDraft(
   side: number,
   draft: JointCommandDraft,
@@ -574,97 +526,6 @@ function jointCommandFromDraft(
 
 function Flag({ ok, children }: { ok: boolean; children: ReactNode }) {
   return <span className={`exo-flag ${ok ? "ok" : "off"}`}>{children}</span>;
-}
-
-function JointCommandEditor({
-  title,
-  side,
-  draft,
-  readback,
-  unavailable,
-  writeDisabled,
-  onDraft,
-  onRead,
-  onWrite,
-}: {
-  title: string;
-  side: number;
-  draft: JointCommandDraft;
-  readback: JointCommandResponse | null;
-  unavailable: boolean;
-  writeDisabled: boolean;
-  onDraft: (draft: JointCommandDraft) => void;
-  onRead: () => void;
-  onWrite: () => void;
-}) {
-  const setField = (field: keyof JointCommandDraft, value: string) =>
-    onDraft({ ...draft, [field]: value });
-  const sideName = side === Side.LEFT ? "LEFT" : "RIGHT";
-  return (
-    <fieldset className="exo-command-editor" disabled={unavailable}>
-      <legend>{title}</legend>
-      <div className="exo-command-fields">
-        <label><span>目标角度 q（deg）</span><input disabled={writeDisabled} type="number" step="0.1" value={draft.positionDegrees} onChange={(event) => setField("positionDegrees", event.target.value)} /></label>
-        <label><span>目标角速度 dq（deg/s）</span><input disabled={writeDisabled} type="number" step="0.1" value={draft.velocityDegreesPerSecond} onChange={(event) => setField("velocityDegreesPerSecond", event.target.value)} /></label>
-        <label><span>前馈力矩 τ（N·m）</span><input disabled={writeDisabled} type="number" step="0.01" value={draft.torqueNm} onChange={(event) => setField("torqueNm", event.target.value)} /></label>
-        <label><span>KP（RS01增益）</span><input disabled={writeDisabled} type="number" min="0" max="500" step="0.01" value={draft.kp} onChange={(event) => setField("kp", event.target.value)} /></label>
-        <label><span>KD（RS01增益）</span><input disabled={writeDisabled} type="number" min="0" max="5" step="0.001" value={draft.kd} onChange={(event) => setField("kd", event.target.value)} /></label>
-      </div>
-      <div className="exo-command-buttons">
-        <button type="button" className="exo-button ghost" onClick={onRead}>读回 {sideName}</button>
-        <button type="button" className="exo-button secondary" disabled={writeDisabled} onClick={onWrite}>写入并读回</button>
-      </div>
-      <p className="exo-command-readback">
-        设备值：{readback
-          ? `q ${readback.positionDegrees.toFixed(3)}° · dq ${readback.velocityDegreesPerSecond.toFixed(3)}°/s · τ ${readback.torqueNm.toFixed(3)} N·m · KP ${readback.kp.toFixed(2)} · KD ${readback.kd.toFixed(3)}`
-          : "尚未读取"}
-      </p>
-    </fieldset>
-  );
-}
-
-function JointCard({
-  title,
-  expected,
-  joint,
-}: {
-  title: string;
-  expected: string;
-  joint: JointStatusResponse | null;
-}) {
-  const flags = joint?.decodedJointFlags;
-  return (
-    <article className="exo-card exo-joint-card">
-      <div className="exo-card-heading">
-        <div>
-          <p className="exo-kicker">髋关节快照</p>
-          <h2>{title}</h2>
-        </div>
-        <span className={`exo-state-chip ${flags?.jointValid ? "good" : "warn"}`}>
-          {flags?.jointValid ? "有效" : "未就绪"}
-        </span>
-      </div>
-      <p className="exo-expected">设备映射：{expected}</p>
-      <div className="exo-joint-value">
-        <strong>{flags?.jointValid ? joint!.positionDegrees.toFixed(2) : "—"}</strong>
-        <span>deg</span>
-      </div>
-      <div className="exo-data-grid compact">
-        <div><span>速度</span><b>{flags?.jointValid ? `${joint!.velocityDegreesPerSecond.toFixed(2)} deg/s` : "—"}</b></div>
-        <div><span>反馈年龄</span><b>{joint ? `${joint.feedbackAgeMs} ms` : "—"}</b></div>
-        <div><span>方向</span><b>{joint?.directionName ?? "—"}</b></div>
-        <div><span>request_id</span><b>{joint?.requestId ?? "—"}</b></div>
-      </div>
-      <div className="exo-flags">
-        <Flag ok={Boolean(flags?.mappingValid)}>映射</Flag>
-        <Flag ok={Boolean(flags?.directionValid)}>方向</Flag>
-        <Flag ok={Boolean(flags?.zeroValid)}>零位</Flag>
-        <Flag ok={Boolean(flags?.feedbackValid)}>反馈</Flag>
-        <Flag ok={Boolean(flags?.online)}>在线</Flag>
-        <Flag ok={Boolean(flags?.jointValid)}>最终有效</Flag>
-      </div>
-    </article>
-  );
 }
 
 const TELEMETRY_CHANNEL_OPTIONS = [
@@ -700,11 +561,8 @@ const productSystemStateNames: Record<number, string> = {0: "初始化", 1: "待
 export default function ExoConsolePage() {
   // 栏目切换只隐藏内容，不卸载BLE会话和记录器。
   const [activePanel, setActivePanel] = useState<ConsolePanel>("connection");
-  const [adaptiveChartView, setAdaptiveChartView] = useState<AdaptiveChartView | null>(null);
-  const receiveAdaptiveChart = useCallback((view: AdaptiveChartView) => {
-    setAdaptiveChartView(view);
-    if (!view.live) setActivePanel("live");
-  }, []);
+  const [bodyView, setBodyView] = useState(false);
+  const playback=useRecordingPlayback(activePanel === "live" && !bodyView);
   const currentPanel = CONSOLE_PANELS.find((panel) => panel.id === activePanel)!;
   const [bleSupported, setBleSupported] = useState<boolean | null>(null);
   const [secureContext, setSecureContext] = useState<boolean | null>(null);
@@ -719,6 +577,8 @@ export default function ExoConsolePage() {
   const [leftJoint, setLeftJoint] = useState<JointStatusResponse | null>(null);
   const [rightJoint, setRightJoint] = useState<JointStatusResponse | null>(null);
   const [canStatus, setCanStatus] = useState<CanStatusResponse | null>(null);
+  const imuPollBusyRef=useRef(false);
+  const [imuReadError,setImuReadError]=useState("");
   const [boardSensors, setBoardSensors] = useState<Record<number, BoardSensorResponse>>({});
   const [boardReadAt, setBoardReadAt] = useState<string | null>(null);
   const [canErrorDelta, setCanErrorDelta] = useState<number | null>(null);
@@ -744,7 +604,7 @@ export default function ExoConsolePage() {
   const [directionTeachNotice, setDirectionTeachNotice] = useState("");
   const [directionTeachError, setDirectionTeachError] = useState("");
   const nextDirectionTokenRef = useRef(1);
-  const [humanWornMode, setHumanWornMode] = useState(true);
+  const [humanWornMode] = useState(true);
   const [controlConfig, setControlConfig] =
     useState<ControlConfigResponse | null>(null);
   const [leftCommand, setLeftCommand] =
@@ -767,12 +627,17 @@ export default function ExoConsolePage() {
     resetDegrees:"8.00",maximumDegrees:"30.00"});
   const selectedAngleRef = useRef<number | null>(null);
   const [assistTorqueLimit, setAssistTorqueLimit] = useState<AssistTorqueLimitResponse | null>(null);
+  const [phaseStreamStatus,setPhaseStreamStatus]=useState<"unknown"|"enabled"|"disabled"|"unsupported">("unknown");
+  const [phaseTraceSchema,setPhaseTraceSchema]=useState<number|null>(null);
+  const [phaseEstimatorControl,setPhaseEstimatorControl]=useState(false);
+  const [phaseObservationSchema,setPhaseObservationSchema]=useState<number|null>(null);
   const [afoStatuses,setAfoStatuses]=useState<(AfoStatusResponse|null)[]>([null,null]);
   const [maximumAssistDraft, setMaximumAssistDraft] = useState("0.500");
   const [telemetryStatus, setTelemetryStatus] =
     useState<TelemetryStatusResponse | null>(null);
   const [telemetryCharacteristicReady, setTelemetryCharacteristicReady] =
     useState(false);
+  const assistDiagnosticEnabled=false;
   const [telemetryRateHz, setTelemetryRateHz] = useState<5 | 10 | 20>(10);
   const [telemetryChannelMask, setTelemetryChannelMask] = useState<number>(
     WALKING_SCOPE_MASK,
@@ -820,6 +685,7 @@ export default function ExoConsolePage() {
   // 仍可复用已选设备，而断连清理也不会把设备选择结果一起丢掉。
   const rememberedDeviceRef = useRef<BluetoothDeviceLike | null>(null);
   const deviceRef = useRef<BluetoothDeviceLike | null>(null);
+  const disposeSessionRef = useRef<(() => void) | null>(null);
   const serverRef = useRef<BluetoothRemoteGATTServerLike | null>(null);
   const commandRef = useRef<BluetoothRemoteGATTCharacteristicLike | null>(null);
   const responseRef = useRef<BluetoothRemoteGATTCharacteristicLike | null>(null);
@@ -845,12 +711,16 @@ export default function ExoConsolePage() {
   // 状态显示给用户。这样不会因为闭包拿到旧值而错误地跳回底部。
   const followLatestLogRef = useRef(true);
   const telemetryAccumulatorRef = useRef(new TelemetryStreamAccumulator());
-  const telemetryCaptureRef = useRef<TelemetrySamplePoint[]>([]);
+  const telemetryCaptureRef = useRef<TelemetryCaptureBuffer>(null!);
+  if (!telemetryCaptureRef.current) telemetryCaptureRef.current = new TelemetryCaptureBuffer(MAX_TELEMETRY_SAMPLES);
   const walkRecorderRef = useRef<WalkRecorder | null>(null);
   const telemetryDisplayPausedRef = useRef(false);
   const telemetryDirtyRef = useRef(false);
   const telemetryLastReceivedRef = useRef<number | null>(null);
   const telemetryAutoAttemptRef = useRef<number | null>(null);
+  const telemetryWatchdogRef = useRef(new TelemetryWatchdog());
+  const [telemetryReceiveError,setTelemetryReceiveError]=useState("");
+  const telemetryParseErrorAtRef=useRef(0);
   const unknownTelemetryLoggedRef = useRef(new Set<string>());
   const telemetryStatusBusyRef = useRef(false);
   const calibrationPollMsRef = useRef(0);
@@ -894,6 +764,9 @@ export default function ExoConsolePage() {
 
   const resetConnection = useCallback((reason?: string) => {
     ++connectAttemptRef.current;
+    const dispose = disposeSessionRef.current;
+    disposeSessionRef.current = null;
+    dispose?.();
     connectedRef.current = false;
     connectionGenerationRef.current += 1;
     deviceRef.current = null;
@@ -905,11 +778,15 @@ export default function ExoConsolePage() {
     infoRef.current = null;
     pollBusyRef.current = false;
     nextRequestIdRef.current = 1;
+    queueRef.current = Promise.resolve();
+    writeQueueRef.current = Promise.resolve();
     setAutoPolling(false);
     setTelemetryCharacteristicReady(false);
     setTelemetryStatus(null);
     setTelemetrySamples([]);
     telemetryLastReceivedRef.current = null;
+    telemetryWatchdogRef.current=new TelemetryWatchdog();
+    setTelemetryReceiveError("");
     telemetryDirtyRef.current = false;
     setLastTelemetryReceivedMs(null);
     telemetryAccumulatorRef.current.reset();
@@ -949,6 +826,8 @@ export default function ExoConsolePage() {
     setAssistConfig(null);
     setAssistTorqueLimit(null);
     setAfoStatuses([null,null]);
+    setPhaseStreamStatus("unknown");
+    setPhaseObservationSchema(null);setPhaseEstimatorControl(false);setPhaseTraceSchema(null);
     setAngleAssistConfig(null);
     setPulseTiming(null);setPulseWindow(null);setPulseLeft(null);setPulseRight(null);
     pulseTimingKeyRef.current="";pulseWindowKeyRef.current="";
@@ -1156,6 +1035,7 @@ export default function ExoConsolePage() {
       return;
     }
     if (response.kind === "telemetryStatus") {
+      if(response.streaming)telemetryWatchdogRef.current.observeStreaming(Date.now());
       setTelemetryStatus(response);
       return;
     }
@@ -1225,14 +1105,23 @@ export default function ExoConsolePage() {
 
     try {
       const response = parseResponse(bytes);
-      appendLog("rx", responseSummary(response), bytes);
-
       const pending = pendingRef.current.get(response.requestId);
+      // Continuous attitude readings are recorded with telemetry and painted at
+      // the existing 10 Hz UI cadence. Avoid two extra whole-page log renders.
+      const backgroundAttitude = pending?.label === "IMU 实时读取" &&
+        response.kind === "boardSensor" && response.page === 0;
+      if (!backgroundAttitude) appendLog("rx", responseSummary(response), bytes);
       if (!pending) {
         appendLog("system", `收到无等待者的 Notify：request_id=${response.requestId}`);
         return;
       }
 
+      // A delayed packet can reuse an ID after wraparound. It must not cancel
+      // the current transaction when its opcode belongs to another request.
+      if (response.requestOpcode !== pending.opcode) {
+        appendLog("system", `已忽略迟到的不同 opcode 响应：request_id=${response.requestId}`);
+        return;
+      }
       try {
         assertCorrelated(response, pending.opcode, pending.requestId);
         if (response.kind === "assistTorqueLimit")
@@ -1246,7 +1135,7 @@ export default function ExoConsolePage() {
 
       // 只有通过 request_id 与 opcode 关联校验的 Notify 才更新界面。
       // 迟到、重复或其他客户端产生的响应只作为原始证据记录。
-      applyResponse(response);
+      if (!backgroundAttitude) applyResponse(response);
       if (pending.timer) clearTimeout(pending.timer);
       pendingRef.current.delete(response.requestId);
       pending.resolve(response);
@@ -1270,7 +1159,7 @@ export default function ExoConsolePage() {
     bytes.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
 
     try {
-      const packet = parseTelemetryPacket(bytes);
+      for (const packet of parseTelemetryNotification(bytes)) {
       if (packet.kind === "unknown") {
         const key = `${packet.schemaVersion}:${packet.packetType}`;
         if (!unknownTelemetryLoggedRef.current.has(key)) {
@@ -1281,39 +1170,29 @@ export default function ExoConsolePage() {
             bytes,
           );
         }
-        return;
+        continue;
       }
 
-      const accepted = telemetryAccumulatorRef.current.accept(packet);
+      const accepted = (packet.kind==="resetSummary"||packet.kind==="afoSummary")?telemetryAccumulatorRef.current.acceptPrioritySummary(packet):packet.kind==="afoAuxiliary"?telemetryAccumulatorRef.current.acceptAfoAux(packet):packet.kind==="phaseDynamics"?telemetryAccumulatorRef.current.acceptPhaseDynamics(packet):packet.kind==="phaseCore"?telemetryAccumulatorRef.current.acceptPhaseCore(packet):packet.kind==="phaseTrace"?telemetryAccumulatorRef.current.acceptPhaseTrace(packet):packet.kind==="controlHealth"?telemetryAccumulatorRef.current.acceptHealth(packet):packet.kind==="assistDiagnostic"?telemetryAccumulatorRef.current.acceptDiagnostic(packet):telemetryAccumulatorRef.current.accept(packet);
+      if(!accepted)continue;
       accepted.sample.webSession=connectionGenerationRef.current;
       walkRecorderRef.current?.accept(accepted.sample);
-      const capture = telemetryCaptureRef.current;
-      if (accepted.isNewSample) {
-        capture.push(accepted.sample);
-        if (capture.length > MAX_TELEMETRY_SAMPLES) {
-          capture.splice(0, capture.length - MAX_TELEMETRY_SAMPLES);
-        }
-      } else {
-        // 同一采样时刻的后续通道通常就是数组最后一项；倒序查找同时兼容
-        // 极少量乱序 Notify，又不会遍历完整的一万条历史记录。
-        for (let index = capture.length - 1;
-          index >= Math.max(0, capture.length - 8);
-          index -= 1) {
-          const existing = capture[index];
-          if (existing.streamSequence === accepted.sample.streamSequence &&
-              existing.sampleSequence === accepted.sample.sampleSequence) {
-            capture[index] = accepted.sample;
-            break;
-          }
-        }
-      }
+      telemetryCaptureRef.current.accept(accepted.sample, accepted.isNewSample);
 
       // Notify只组装/记录。统一10 Hz刷新界面，避免6个通道各自触发整页渲染。
-      telemetryLastReceivedRef.current = Date.now();
+      if(packet.kind==="sample"&&telemetryWatchdogRef.current.receive(packet.streamSequence,packet.sampleSequence,Date.now())) {
+        telemetryLastReceivedRef.current = Date.now();
+        setTelemetryReceiveError("");
+      }
       telemetryDirtyRef.current = true;
+      }
     } catch (caught) {
       const message = errorMessageOf(caught);
-      appendLog("error", `遥测解析失败：${message}`, bytes);
+      setTelemetryReceiveError(`收到遥测但解析失败：${message}`);
+      if(Date.now()-telemetryParseErrorAtRef.current>=5000) {
+        telemetryParseErrorAtRef.current=Date.now();
+        appendLog("error", `遥测解析失败：${message}`, bytes);
+      }
     }
   }, [appendLog]);
 
@@ -1326,7 +1205,7 @@ export default function ExoConsolePage() {
       setLastTelemetryReceivedMs(telemetryLastReceivedRef.current);
       setTelemetryStats(telemetryAccumulatorRef.current.snapshotStats());
       if (!telemetryDisplayPausedRef.current)
-        setTelemetrySamples(telemetryCaptureRef.current.slice(-SCOPE_BUFFER_SAMPLES));
+        setTelemetrySamples(telemetryCaptureRef.current.recent(SCOPE_BUFFER_SAMPLES));
     },100);
     return ()=>window.clearInterval(timer);
   },[connection]);
@@ -1341,6 +1220,8 @@ export default function ExoConsolePage() {
     const pendingRequests = pendingRef.current;
     return () => {
       window.clearTimeout(capabilityTimer);
+      disposeSessionRef.current?.();
+      disposeSessionRef.current = null;
       connectedRef.current = false;
       connectionGenerationRef.current += 1;
       for (const pending of pendingRequests.values()) {
@@ -1423,6 +1304,7 @@ export default function ExoConsolePage() {
 
   const writeFrame = useCallback(async (
     bytes: Uint8Array<ArrayBuffer>,
+    validatePending: () => void,
   ): Promise<void> => {
     const characteristic = commandRef.current;
     const connectionGeneration = connectionGenerationRef.current;
@@ -1430,9 +1312,7 @@ export default function ExoConsolePage() {
       throw new Error("Product Command 特征尚未连接");
     }
     const copied = Uint8Array.from(bytes);
-    const run = writeQueueRef.current
-      .catch(() => undefined)
-      .then(async () => {
+    const run = enqueueBleOperation(writeQueueRef.current, validatePending, async () => {
         // 队列中的写入只能落到创建它的 GATT 会话。断线重连后，旧帧必须
         // 失败，不能误写进新的 ESP-EXO 连接。
         if (!connectedRef.current ||
@@ -1440,13 +1320,13 @@ export default function ExoConsolePage() {
             commandRef.current !== characteristic) {
           throw new Error("BLE 会话已变化，已取消旧会话写入");
         }
-        const writePromise = characteristic.writeValueWithResponse
-          ? characteristic.writeValueWithResponse(copied.buffer)
-          : characteristic.writeValue
-            ? characteristic.writeValue(copied.buffer)
-            : Promise.reject(new Error("浏览器没有提供 BLE 带响应写入接口"));
         let timeout: ReturnType<typeof setTimeout> | null = null;
         try {
+          const writePromise = characteristic.writeValueWithResponse
+            ? characteristic.writeValueWithResponse(copied.buffer)
+            : characteristic.writeValue
+              ? characteristic.writeValue(copied.buffer)
+              : Promise.reject(new Error("浏览器没有提供 BLE 带响应写入接口"));
           await Promise.race([
             writePromise,
             new Promise<never>((_resolve, reject) => {
@@ -1456,25 +1336,24 @@ export default function ExoConsolePage() {
               );
             }),
           ]);
+        } catch (caught) {
+          if (connectionGenerationRef.current === connectionGeneration) {
+            // A browser write rejection has an unknown delivery outcome, even
+            // when gatt.connected remains true. Retire all handles before the
+            // next queued write; never replay START/config on a fresh session.
+            const message = `蓝牙通信失败，当前连接已释放。请点击“重试已选设备”，重连后先核对设备状态。命令执行结果可能未知，断开不代表设备已停止。（${errorMessageOf(caught)}）`;
+            appendLog("error", message);
+            resetConnection(message);
+            setError(message);
+            throw new Error(message);
+          }
+          throw caught;
         } finally {
           if (timeout) clearTimeout(timeout);
         }
       });
     writeQueueRef.current = run.then(() => undefined, () => undefined);
-    try {
-      await run;
-    } catch (caught) {
-      if (caught instanceof GattWriteTimeoutError &&
-          connectionGenerationRef.current === connectionGeneration) {
-        // 悬挂的 GATT 写不能安全地与后续 STOP 共用同一连接。使本会话
-        // 立即失效并断开，重连后先查系统实际状态，再发送 STOP。
-        const device = deviceRef.current;
-        appendLog("error", `${caught.message}，当前 BLE 会话已失效。`);
-        resetConnection(caught.message);
-        if (device?.gatt?.connected) device.gatt.disconnect();
-      }
-      throw caught;
-    }
+    await run;
   }, [appendLog, resetConnection]);
 
   const transactNow = useCallback((
@@ -1513,14 +1392,17 @@ export default function ExoConsolePage() {
       };
 
       const sendAttempt = async () => {
+        if (pendingRef.current.get(requestId) !== pending) return;
         pending.attempts += 1;
-        appendLog(
+        if (label !== "IMU 实时读取" || pending.attempts > 1) appendLog(
           "tx",
           `${label}，request_id=${requestId}${pending.attempts > 1 ? "（原帧重试）" : ""}`,
           bytes,
         );
         try {
-          await writeFrame(bytes);
+          await writeFrame(bytes, () => {
+            if (pendingRef.current.get(requestId) !== pending) throw new StopPreemptionError();
+          });
         } catch (caught) {
           cleanupWithError(caught instanceof Error ? caught : new Error("BLE 写入失败"));
           return;
@@ -1531,26 +1413,37 @@ export default function ExoConsolePage() {
             appendLog("system", `${label} 3 秒未收到 Notify，使用相同 request_id 原帧重试一次。`);
             void sendAttempt();
           } else {
-            cleanupWithError(new Error(`${label} 等待 Notify 超时`));
+            const message = `${label} 等待响应超时，已释放无响应连接。请重试已选设备并核对系统状态；断开不代表设备已停止。`;
+            cleanupWithError(new Error(message));
+            resetConnection(message);
+            setError(message);
           }
         }, RESPONSE_TIMEOUT_MS);
       };
 
       void sendAttempt();
     });
-  }, [allocateRequestId, appendLog, handleDisconnected, writeFrame]);
+  }, [allocateRequestId, appendLog, handleDisconnected, writeFrame, resetConnection]);
 
   const transact = useCallback((
     opcode: number,
     payload: Uint8Array<ArrayBuffer> = new Uint8Array(0),
     label = `opcode 0x${opcode.toString(16)}`,
   ): Promise<ExoBleResponse> => {
-    const run = queueRef.current
-      .catch(() => undefined)
-      .then(() => transactNow(opcode, payload, label));
+    const generation = connectionGenerationRef.current;
+    const stopGeneration = startWaitGenerationRef.current;
+    const validate = () => {
+      if (generation !== connectionGenerationRef.current || !connectedRef.current)
+        throw new Error("BLE 会话已变化，已取消旧会话事务");
+      if (stopGeneration !== startWaitGenerationRef.current) throw new StopPreemptionError();
+    };
+    const run = enqueueBleOperation(queueRef.current, validate, () => readWithBusyRetry(
+      opcode, () => transactNow(opcode, payload, label), validate,
+      (_response, delayMs) => appendLog("system", `${label} 设备暂忙，${delayMs} ms 后用新 request_id 重新读取。`),
+    ));
     queueRef.current = run.then(() => undefined, () => undefined);
     return run;
-  }, [transactNow]);
+  }, [transactNow, appendLog]);
 
   const queryInfo = useCallback(async (): Promise<InfoResponse> => {
     return responseOfKind(await transact(Opcode.GET_INFO, undefined, "GET_INFO"), "info");
@@ -1702,9 +1595,9 @@ export default function ExoConsolePage() {
     return responseOfKind(await transact(Opcode.GET_CAN_STATUS, undefined, "GET_CAN_STATUS"), "canStatus");
   }, [transact]);
 
-  const queryBoardSensors = useCallback(async (): Promise<void> => {
+  const queryBoardSensors = useCallback(async (includeRaw = false): Promise<void> => {
     if (!supportsBoardSensors(infoRef.current)) return;
-    for (const page of [0, 1, 2, 3]) {
+    for (const page of (includeRaw ? [0, 1, 2, 3] : [0])) {
       const response = responseOfKind(await transact(Opcode.GET_BOARD_SENSOR,
         new Uint8Array([page]), "GET_BOARD_SENSOR"), "boardSensor");
       if (response.page !== page) throw new Error("传感器响应页不匹配，请重新读取");
@@ -1832,11 +1725,26 @@ export default function ExoConsolePage() {
     // gattserverdisconnected 回调。
     device.removeEventListener("gattserverdisconnected", handleDisconnected);
     device.addEventListener("gattserverdisconnected", handleDisconnected);
+    disposeSessionRef.current = () => {
+      device.removeEventListener("gattserverdisconnected", handleDisconnected);
+      subscribedResponse?.removeEventListener("characteristicvaluechanged", handleNotification);
+      subscribedTelemetry?.removeEventListener("characteristicvaluechanged", handleTelemetryNotification);
+      // Disconnect releases both subscriptions without more GATT operations.
+      try { device.gatt?.disconnect(); } catch { /* local cleanup still completes */ }
+    };
 
     try {
       appendLog("system", "正在建立 GATT 连接…");
       const server = await waitStage(connectGattWithOneRetry(
-        () => device.gatt!.connect(),
+        async () => {
+          if (attempt !== connectAttemptRef.current) throw new Error("连接尝试已取消");
+          const value = await device.gatt!.connect();
+          if (attempt !== connectAttemptRef.current) {
+            if (!deviceRef.current) device.gatt?.disconnect();
+            throw new Error("连接尝试已取消");
+          }
+          return value;
+        },
         {
           delayMs: 800,
           onRetry: (firstError) => {
@@ -1857,14 +1765,18 @@ export default function ExoConsolePage() {
       stage = "characteristics";
       setConnectStage(stage);
       appendLog("system", "Product Service 已发现，正在读取命令、响应与可选遥测特征…");
-      const [command, response, telemetry] = await waitStage(Promise.all([
-        service.getCharacteristic(EXO_BLE.COMMAND_CHARACTERISTIC_UUID),
-        service.getCharacteristic(EXO_BLE.RESPONSE_CHARACTERISTIC_UUID),
-        // 0.7～0.9 固件没有独立遥测特征。找不到它不是连接失败，页面会保留
-        // 原来的串行轮询；0.10 capability 会在握手后进一步校验。
-        service.getCharacteristic(EXO_BLE.TELEMETRY_CHARACTERISTIC_UUID)
-          .catch(() => null),
-      ]));
+      // BlueZ/Chrome may reject overlapping discovery with a generic GATT
+      // error. Keep discovery sequential, just like command writes.
+      const command = await waitStage(service.getCharacteristic(EXO_BLE.COMMAND_CHARACTERISTIC_UUID));
+      const response = await waitStage(service.getCharacteristic(EXO_BLE.RESPONSE_CHARACTERISTIC_UUID));
+      let telemetry: BluetoothRemoteGATTCharacteristicLike | null = null;
+      try {
+        telemetry = await waitStage(service.getCharacteristic(EXO_BLE.TELEMETRY_CHARACTERISTIC_UUID));
+      } catch (caught) {
+        // Only genuine absence is optional. Transport errors must fail the
+        // handshake, not silently masquerade as unsupported telemetry.
+        if (!(caught instanceof Error) || caught.name !== "NotFoundError") throw caught;
+      }
 
       connectionGenerationRef.current += 1;
       commandRef.current = command;
@@ -1885,7 +1797,7 @@ export default function ExoConsolePage() {
         subscribedTelemetry = telemetry;
         await waitStage(telemetry.startNotifications());
         setTelemetryCharacteristicReady(true);
-        appendLog("system", "Telemetry Notify 已订阅；需点击“开始遥测”后设备才会自动上报。");
+        appendLog("system", "Telemetry Notify 已订阅；进入实时数据页将自动开始采集，也可手动开始。");
       } else {
         setTelemetryCharacteristicReady(false);
         appendLog("system", "设备未提供独立 Telemetry 特征，将保留阶段9低频轮询。");
@@ -1917,32 +1829,6 @@ export default function ExoConsolePage() {
       appendLog("system", "ESP-EXO 已连接，身份与初始状态读取完成，可以执行产品命令。");
     } catch (caught) {
       if (attempt !== connectAttemptRef.current) return;
-      if (subscribedResponse) {
-        subscribedResponse.removeEventListener(
-          "characteristicvaluechanged",
-          handleNotification,
-        );
-        try {
-          void subscribedResponse.stopNotifications?.().catch(() => undefined);
-        } catch {
-          // 建连失败时连接可能已经消失，继续释放 GATT 即可。
-        }
-      }
-      if (subscribedTelemetry) {
-        subscribedTelemetry.removeEventListener(
-          "characteristicvaluechanged",
-          handleTelemetryNotification,
-        );
-        try {
-          void subscribedTelemetry.stopNotifications?.().catch(() => undefined);
-        } catch {
-          // 同上：建连失败时特征句柄可能已失效，继续释放 GATT。
-        }
-      }
-
-      device.removeEventListener("gattserverdisconnected", handleDisconnected);
-      if (device.gatt.connected) device.gatt.disconnect();
-
       // resetConnection 只清活动会话，不会清 rememberedDeviceRef。因此失败后
       // 页面仍能直接重试同一个设备，无需再次打开系统选择框。
       resetConnection("BLE 连接失败");
@@ -2031,20 +1917,6 @@ export default function ExoConsolePage() {
       if (!confirmed) return;
     }
     setAutoPolling(false);
-    try {
-      const response = responseRef.current;
-      if (response) {
-        response.removeEventListener("characteristicvaluechanged", handleNotification);
-        await response.stopNotifications?.();
-      }
-    } catch {
-      // 连接可能已经消失；仍继续释放本地状态。
-    }
-    const device = deviceRef.current;
-    if (device) {
-      device.removeEventListener("gattserverdisconnected", handleDisconnected);
-      if (device.gatt?.connected) device.gatt.disconnect();
-    }
     resetConnection("用户主动断开 BLE");
     appendLog("system", "BLE 已主动断开。");
   }
@@ -2420,6 +2292,33 @@ export default function ExoConsolePage() {
     await queryPulseStatus();
   }
 
+  const gaussianDraftRef=useRef<GaussianDraft>(gaussianDefaults());
+  const [gaussianDeviceMessage,setGaussianDeviceMessage]=useState("");
+  useEffect(()=>{setGaussianDeviceMessage("");},[connection]);
+  const trackGaussianDraft=useCallback((draft:GaussianDraft)=>{gaussianDraftRef.current=draft;setGaussianDeviceMessage("草稿已更新，请核对或写入设备曲线");},[]);
+  async function readGaussianPair() {
+    if(!supportsGaussianDevice(infoRef.current?.firmware))throw new Error("自定义高斯曲线需要 0.11.45–0.11.48 固件");
+    const left=responseOfKind(await transact(Opcode.GET_GAUSSIAN,Uint8Array.of(0),"读取左侧曲线"),"gaussian");
+    const right=responseOfKind(await transact(Opcode.GET_GAUSSIAN,Uint8Array.of(1),"读取右侧曲线"),"gaussian");
+    if(left.page!==0||right.page!==1||left.generation!==right.generation)throw new Error("曲线读回代次不一致，请重新读取");
+    return [left,right];
+  }
+  async function saveGaussian(draft:GaussianDraft) {
+    setGaussianDeviceMessage("写入中，尚未完成核对");
+    if(!supportsGaussianDevice(infoRef.current?.firmware)||systemRef.current?.state!==1)throw new Error("需连接 0.11.45–0.11.48 并 STOP 到 IDLE");
+    const cap=adaptiveNominalMaximumNm(adaptiveBenchIdentity(await queryAssistConfig()));
+    const token=crypto.getRandomValues(new Uint16Array(1))[0]||1;
+    const packets=[gaussianSidePayload(draft,0,token,cap),gaussianSidePayload(draft,1,token,cap)];
+    const maximum=gaussianMaximum(draft).toFixed(3);
+    const selected={...assistConfigDraft,strategyId:"5",selectedMode:AssistMode.ADAPTIVE_GAUSSIAN,profileId:"0",leftLevelPercent:"100",rightLevelPercent:"100"};
+    await writeAssistConfig({...selected,executionState:AssistExecutionState.SHADOW},maximum);
+    for(const p of packets)requireSuccessfulConfigAck(responseOfKind(await transact(Opcode.STAGE_GAUSSIAN,p,"暂存高斯参数"),"ack"),"暂存高斯参数");
+    requireSuccessfulConfigAck(responseOfKind(await transact(Opcode.COMMIT_GAUSSIAN,Uint8Array.of(token&255,token>>8),"提交双侧高斯参数"),"ack"),"提交双侧高斯参数");
+    if(!gaussianReadbackMatches(draft,await readGaussianPair()))throw new Error("曲线读回与草稿不一致，不能按该草稿 START");
+    if(selected.executionState!==AssistExecutionState.SHADOW)await writeAssistConfig(selected,maximum);
+    if(!gaussianReadbackMatches(draft,await readGaussianPair()))throw new Error("最终曲线核对失败");
+    setGaussianDeviceMessage(JSON.stringify(draft)===JSON.stringify(gaussianDraftRef.current)?"双侧曲线及运行设置已写入并读回一致 · RAM 配置，重启需重新写入 · 尚未启动":"本次提交曲线已写入并读回；当前草稿另有修改，需重新写入或核对");
+  }
   function adaptiveBenchIdentity(saved: AssistConfigResponse | null = assistConfig) {
     return {firmware: infoRef.current?.firmware ?? [], capabilities: infoRef.current?.capabilities ?? 0,
       strategyId: saved?.strategyId ?? 0, strategyVersion: saved?.strategyVersion ?? 0, offBodyBench: !humanWornMode};
@@ -2449,6 +2348,7 @@ export default function ExoConsolePage() {
   }
   async function writeAssistConfig(
     draft: AssistConfigDraft = assistConfigDraft,
+    maximumText: string = maximumAssistDraft,
   ): Promise<AssistConfigResponse> {
     let adaptiveReadback=assistConfig;
     if (systemRef.current?.state !== 0x01) {
@@ -2511,8 +2411,8 @@ export default function ExoConsolePage() {
     };
     const supportsLimit = Boolean((infoRef.current?.capabilities ?? 0) & Capability.ASSIST_TORQUE_LIMIT);
     if (supportsLimit && !assistTorqueLimit?.selectedValid) throw new Error("尚未读回最大附加助力配置，请先刷新全部状态");
-    const maximumNm = Number(maximumAssistDraft);
-    if (supportsLimit && maximumAssistDraft.trim() === "") throw new Error("请输入最大附加助力力矩");
+    const maximumNm = Number(maximumText);
+    if (supportsLimit && maximumText.trim() === "") throw new Error("请输入最大附加助力力矩");
     const threshold = requested.strategyId === AssistStrategy.ANGLE_THRESHOLD;
     if (threshold && ((infoRef.current?.capabilities ?? 0) & Capability.SWING_EVENT_PULSE) === 0)
       throw new Error("事件脉冲需要0.10.10固件；旧版持续阈值策略不能当作脉冲使用");
@@ -2598,7 +2498,7 @@ export default function ExoConsolePage() {
       selectedMode: AssistMode.ACTIVE_PHASE,
       executionState: AssistExecutionState.SHADOW,
       strategyId: String(AssistStrategy.PHASE_PROFILE),
-      profileId: "1",
+      profileId: gaitOriginForFirmware(identity.firmware)===3?"2":"1",
       leftLevelPercent: "10",
       rightLevelPercent: "10",
     });
@@ -2636,7 +2536,7 @@ export default function ExoConsolePage() {
     );
   }
 
-  const startTelemetry = useCallback(async (): Promise<void> => {
+  const startTelemetry = useCallback(async (recovery=false): Promise<void> => {
     if (!infoRef.current ||
         (infoRef.current.capabilities & Capability.TELEMETRY_STREAM) === 0) {
       throw new Error("当前固件没有声明 TELEMETRY_STREAM capability");
@@ -2647,9 +2547,39 @@ export default function ExoConsolePage() {
     if (!assessDeviceCompatibility(infoRef.current).accepted)
       throw new Error("当前设备协议或固件身份未通过兼容性核对，不能开启遥测");
 
+    telemetryWatchdogRef.current.start(Date.now(),recovery);
+    setTelemetryReceiveError("");
+    if(recovery) {
+      const generation=connectionGenerationRef.current,characteristic=telemetryRef.current;
+      const validate=()=>{if(!connectedRef.current||generation!==connectionGenerationRef.current||telemetryRef.current!==characteristic)throw new Error("采集恢复已取消：蓝牙会话改变");};
+      const subscription=enqueueBleOperation(queueRef.current,validate,async()=>{
+        await withGattStageTimeout(characteristic.startNotifications(),"恢复遥测订阅",4000);
+        validate();
+      });
+      queueRef.current=subscription.then(()=>undefined,()=>undefined);
+      try {await subscription;} catch(caught) {
+        if(generation===connectionGenerationRef.current)resetConnection("遥测订阅恢复失败，请重连设备");
+        throw caught;
+      }
+    }
+    const phaseCapability=await transact(Opcode.GET_PHASE_STREAM,undefined,"GET_PHASE_STREAM");
+    const phaseSupported=phaseCapability.kind==='ack'&&phaseCapability.result===0&&(phaseCapability.detail&1)!==0;
+    setPhaseStreamStatus(phaseSupported?'enabled':phaseCapability.kind==='ack'&&phaseCapability.result===0?'disabled':'unsupported');
+    setPhaseObservationSchema(phaseSupported&&phaseCapability.kind==='ack'?(phaseCapability.detail&2?2:1):null);
+    setPhaseEstimatorControl(phaseSupported&&phaseCapability.kind==='ack'&&(phaseCapability.detail&4)!==0);
+    const traceSupported=phaseSupported&&phaseCapability.kind==='ack'&&(phaseCapability.detail&8)!==0;
+    setPhaseTraceSchema(traceSupported&&phaseCapability.kind==='ack'?(phaseCapability.detail&32?3:phaseCapability.detail&16?2:1):null);
+    const traceEnabled=traceSupported&&(telemetryChannelMask&TelemetryChannel.GAIT_PHASE)!==0;
+    const effectiveRate=traceEnabled&&telemetryRateHz===20?10:assistDiagnosticEnabled&&supportsAssistDiagnostic(infoRef.current)&&telemetryRateHz===20?10:telemetryRateHz;
+    if(effectiveRate!==telemetryRateHz)setTelemetryRateHz(effectiveRate);
     const payload = encodeTelemetryStartPayload({
-      rateHz: telemetryRateHz,
+      rateHz: effectiveRate,
       channelMask: telemetryChannelMask,
+      batchNotifications: supportsTelemetryBatch(infoRef.current),
+      assistDiagnostics:!traceEnabled&&assistDiagnosticEnabled&&supportsAssistDiagnostic(infoRef.current),
+      phaseTrace:traceEnabled,
+      auxiliaryAfo:traceEnabled&&phaseCapability.kind==='ack'&&(phaseCapability.detail&64)!==0,
+      observationPhases:phaseSupported&&(telemetryChannelMask&TelemetryChannel.GAIT_PHASE)!==0,
     });
     // 先重置组装统计，首帧可能早于ACK到达，不能在ACK之后再把它删掉。
     telemetryAccumulatorRef.current.reset();
@@ -2666,26 +2596,34 @@ export default function ExoConsolePage() {
     );
     requireSuccessfulConfigAck(ack, "开始遥测");
     const verified = await queryTelemetryStatus();
-    if (!verified.streaming || verified.rateHz !== telemetryRateHz ||
+    if (!verified.streaming || verified.rateHz !== effectiveRate ||
         verified.channelMask !== telemetryChannelMask) {
       throw new Error("START_TELEMETRY ACK 成功，但设备有效遥测配置与请求不一致");
     }
 
     setTelemetryStats(telemetryAccumulatorRef.current.snapshotStats());
-    telemetryDisplayPausedRef.current=false;
-    setTelemetryDisplayPaused(false);
-    setTelemetrySamples(telemetryCaptureRef.current.slice(-SCOPE_BUFFER_SAMPLES));
+    if(!recovery) {
+      telemetryDisplayPausedRef.current=false;
+      setTelemetryDisplayPaused(false);
+    }
+    if(!telemetryDisplayPausedRef.current)
+      setTelemetrySamples(telemetryCaptureRef.current.recent(SCOPE_BUFFER_SAMPLES));
     setAutoPolling(false);
     appendLog(
       "system",
       `遥测流已启动：${verified.rateHz} Hz，mask=${formatHexMask(verified.channelMask)}；已暂停4 Hz轮询以释放BLE带宽。`,
     );
-  }, [appendLog, queryTelemetryStatus, telemetryChannelMask, telemetryCharacteristicReady, telemetryRateHz, transact]);
+  }, [appendLog, queryTelemetryStatus, telemetryChannelMask, telemetryCharacteristicReady, telemetryRateHz, assistDiagnosticEnabled, transact, resetConnection]);
 
-  // 只自动启动数据流：每个新BLE会话最多尝试一次；失败留给明确的重试按钮。
+  // 每个新 BLE 会话发起一次自动采集；后续缺帧由有限次数的看门狗恢复。
   // 用户停止采集会关闭自动采集，不能由状态轮询反复重新打开。
   useEffect(() => {
-    if (!shouldStartScope({livePanel:activePanel==="live",connected:connection==="connected",
+    // Historical playback must not start a device stream on navigation or exit.
+    if (playback.data || playback.busy) {
+      telemetryAutoAttemptRef.current=connectionGenerationRef.current;
+      return;
+    }
+    if (!shouldStartScope({livePanel:activePanel==="live"&&!bodyView,connected:connection==="connected",
       ready:telemetryCharacteristicReady,compatible:assessDeviceCompatibility(info).accepted,
       automatic:telemetryAutoStart,streaming:telemetryStatus?.streaming ?? null,busy:Boolean(operation),
       session:connectionGenerationRef.current,attempted:telemetryAutoAttemptRef.current})) return;
@@ -2694,9 +2632,23 @@ export default function ExoConsolePage() {
       void runOperation("自动开始实时采集",startTelemetry);
     },0);
     return ()=>window.clearTimeout(timer);
-  },[activePanel,connection,info,operation,runOperation,startTelemetry,telemetryAutoStart,telemetryCharacteristicReady,telemetryStatus]);
+  },[activePanel,bodyView,connection,info,operation,runOperation,startTelemetry,telemetryAutoStart,telemetryCharacteristicReady,telemetryStatus,playback.data,playback.busy]);
+
+  useEffect(()=>{
+    if(connection!=="connected"||activePanel!=="live"||bodyView||playback.data||playback.busy)return;
+    const timer=window.setInterval(()=>{
+      if(!connectedRef.current||operationRef.current)return;
+      const w=telemetryWatchdogRef.current;
+      if(w.claim(Date.now())) {
+        appendLog("system",`未收到新的波形采样，自动恢复数据流（${w.attempts}/2），不发送电机 START。`);
+        void runOperation("恢复实时采集",()=>startTelemetry(true));
+      }
+    },500);
+    return ()=>window.clearInterval(timer);
+  },[connection,activePanel,bodyView,playback.data,playback.busy,appendLog,runOperation,startTelemetry]);
 
   async function stopTelemetry(): Promise<void> {
+    telemetryWatchdogRef.current.stop();
     setTelemetryAutoStart(false);
     const ack = responseOfKind(
       await transact(
@@ -2716,15 +2668,64 @@ export default function ExoConsolePage() {
       await recording.stop("遥测停止，已结束本段记录");
   }
 
-  const recordingContext=useMemo(()=>({info,system,assistConfig,assistTorqueLimit,afoStatuses,
-    leftCalibration,rightCalibration,rateHz:telemetryStatus?.rateHz??telemetryRateHz,
+  const recordingContext=useMemo(()=>({info,system,assistConfig,assistTorqueLimit,afoStatuses,phaseObservationSchema,phaseEstimatorControl,phaseTraceSchema,
+    leftCalibration,rightCalibration,gaitConvention:{origin:phaseEstimatorControl?1:gaitOriginForFirmware(info?.firmware),contactSource:"hip_kinematic_proxy",phaseReference:GAIT_PHASE_REFERENCE,confidenceMeaning:"heuristic_quality_not_probability"},rateHz:telemetryStatus?.rateHz??telemetryRateHz,
     channelMask:telemetryStatus?.channelMask??telemetryChannelMask}),
-    [info,system,assistConfig,assistTorqueLimit,afoStatuses,leftCalibration,rightCalibration,telemetryStatus?.rateHz,
+    [info,system,assistConfig,assistTorqueLimit,afoStatuses,phaseObservationSchema,phaseEstimatorControl,phaseTraceSchema,leftCalibration,rightCalibration,telemetryStatus?.rateHz,
       telemetryStatus?.channelMask,telemetryRateHz,telemetryChannelMask]);
   const recording=useWalkRecording(walkRecorderRef,connection==="connected",recordingContext);
+  useEffect(()=>{
+    if(connection!=="connected"||!telemetryStatus?.streaming||!supportsBoardSensors(info))return;
+    if(!recording.active&&(activePanel!=="live"||bodyView||playback.data))return;
+    let cancelled=false,timer:number;
+    const generation=connectionGenerationRef.current;
+    const alive=()=>!cancelled&&connectedRef.current&&connectionGenerationRef.current===generation&&!operationRef.current;
+    async function poll(){
+      const pollStarted=performance.now();
+      let delay=125;
+      if(alive()&&!imuPollBusyRef.current){
+        imuPollBusyRef.current=true;
+        try{
+          await readBleImuCycle(async page=>responseOfKind(await transact(Opcode.GET_BOARD_SENSOR,new Uint8Array([page]),"IMU 实时读取"),"boardSensor"),alive,reading=>{
+            const accepted=telemetryAccumulatorRef.current.acceptImuReading(reading);
+            if(!accepted)return;
+            accepted.sample.webSession=generation;
+            walkRecorderRef.current?.accept(accepted.sample);
+            telemetryCaptureRef.current.accept(accepted.sample,false);
+            telemetryDirtyRef.current=true;
+          });
+          delay=attitudePollDelay(performance.now()-pollStarted);
+          if(alive())setImuReadError("");
+        }catch(caught){if(!cancelled)setImuReadError(errorMessageOf(caught));delay=2000;}
+        finally{imuPollBusyRef.current=false;}
+      }
+      if(!cancelled)timer=window.setTimeout(()=>void poll(),delay);
+    }
+    timer=window.setTimeout(()=>void poll(),200);
+    return()=>{cancelled=true;window.clearTimeout(timer);};
+  },[connection,telemetryStatus?.streaming,info,recording.active,activePanel,bodyView,playback.data,transact]);
   async function startWalkRecording(): Promise<void> {
     if(!telemetryStatus?.streaming)await startTelemetry();
     await recording.start();
+  }
+
+  function openSavedRecording(meta: RecordingMeta): void {
+    telemetryAutoAttemptRef.current=connectionGenerationRef.current;
+    setActivePanel("live");
+    setBodyView(false);
+    void playback.loadSaved(meta,walkRecorderRef.current);
+    window.requestAnimationFrame(()=>document.querySelector('[aria-label="记录文件回放"]')?.scrollIntoView({block:"start"}));
+  }
+  function openSnapshotRecording(id: string): void {
+    telemetryAutoAttemptRef.current=connectionGenerationRef.current;
+    setActivePanel("live");
+    setBodyView(false);
+    void playback.loadGait(id);
+    window.requestAnimationFrame(()=>document.querySelector('[aria-label="记录文件回放"]')?.scrollIntoView({block:"start"}));
+  }
+  function openRecordingLibrary(): void {
+    setActivePanel("records");
+    window.requestAnimationFrame(()=>document.querySelector('[aria-label="数据记录内容"]')?.scrollIntoView({block:"start"}));
   }
 
   function toggleTelemetryChannel(channel: number): void {
@@ -2739,12 +2740,12 @@ export default function ExoConsolePage() {
     telemetryDisplayPausedRef.current = paused;
     setTelemetryDisplayPaused(paused);
     if (!paused) {
-      setTelemetrySamples(telemetryCaptureRef.current.slice(-SCOPE_BUFFER_SAMPLES));
+      setTelemetrySamples(telemetryCaptureRef.current.recent(SCOPE_BUFFER_SAMPLES));
     }
   }
 
   function clearTelemetrySamples(): void {
-    telemetryCaptureRef.current = [];
+    telemetryCaptureRef.current.clear();
     telemetryAccumulatorRef.current.reset();
     setTelemetrySamples([]);
     setTelemetryStats({ ...EMPTY_TELEMETRY_STATS });
@@ -2756,7 +2757,7 @@ export default function ExoConsolePage() {
   function exportTelemetryCsv(): void {
     downloadText(
       `esp-exo-telemetry-${new Date().toISOString().replaceAll(":", "-")}.csv`,
-      telemetrySamplesToCsv(telemetryCaptureRef.current),
+      telemetrySamplesToCsv(telemetryCaptureRef.current.recent()),
       "text/csv;charset=utf-8",
     );
   }
@@ -2764,7 +2765,7 @@ export default function ExoConsolePage() {
   function exportTelemetryJsonl(): void {
     downloadText(
       `esp-exo-telemetry-${new Date().toISOString().replaceAll(":", "-")}.jsonl`,
-      telemetrySamplesToJsonl(telemetryCaptureRef.current),
+      telemetrySamplesToJsonl(telemetryCaptureRef.current.recent()),
       "application/x-ndjson;charset=utf-8",
     );
   }
@@ -2820,9 +2821,16 @@ export default function ExoConsolePage() {
   async function startExoskeleton(): Promise<void> {
     // Capture intent before GET responses can replace the form's draft values.
     const intendedAssist = { ...assistConfigDraft };
-    const intendedMaximum = maximumAssistDraft;
+    const intendedMaximum = Number(assistConfigDraft.strategyId)===AssistStrategy.ADAPTIVE_GAUSSIAN
+      ? gaussianMaximum(gaussianDraftRef.current).toFixed(3) : maximumAssistDraft;
+    const intendedGaussian=structuredClone(gaussianDraftRef.current);
     if(((infoRef.current?.capabilities ?? 0)&Capability.ASSIST_CONFIGURATION)!==0) {
       const saved=await queryAssistConfig();
+      if(saved.strategyId===AssistStrategy.ADAPTIVE_GAUSSIAN) {
+        await verifyAssistMaximumBeforeStart(gaussianMaximum(intendedGaussian).toFixed(3),queryAssistTorqueLimit);
+        if(!gaussianReadbackMatches(intendedGaussian,await readGaussianPair()))
+          throw new Error("高斯曲线草稿与设备不同或尚未写入，请先写入双侧曲线并读回");
+      }
       if (saved.strategyId === AssistStrategy.ADAPTIVE_GAUSSIAN &&
           (!supportsAdaptive(infoRef.current?.firmware, infoRef.current?.capabilities) ||
            (saved.requestedExecutionState === AssistExecutionState.ACTIVE &&
@@ -3122,9 +3130,7 @@ export default function ExoConsolePage() {
     info &&
     (info.capabilities & Capability.CONTROL_CONFIGURATION) !== 0,
   );
-  const hasGaitStatus = Boolean(
-    info && (info.capabilities & Capability.GAIT_STATUS) !== 0,
-  );
+
   const hasAssistConfiguration = Boolean(
     info && (info.capabilities & Capability.ASSIST_CONFIGURATION) !== 0,
   );
@@ -3151,7 +3157,7 @@ export default function ExoConsolePage() {
     (!hasAssistTorqueLimit || assistMaximumDraftMatches(maximumAssistDraft, assistTorqueLimit)));
   // 旧0.10.x的工程profile=1峰值固定0.5；升级前显示固定值，不发送新命令。
   const savedMaximumNm = hasAssistTorqueLimit ? assistTorqueLimit?.selectedMaximumNm ?? null
-    : assistConfig?.profileId === 1 ? 0.5 : null;
+    : (assistConfig?.profileId === 1 || assistConfig?.profileId === 2) ? 0.5 : null;
   const maximumHardNm = assistMaximumForStrategy(Number(assistConfigDraft.strategyId),
     info ? adaptiveBenchIdentity() : undefined, assistTorqueLimit?.hardMaximumNm ?? null);
   const draftMaximumNm = hasAssistTorqueLimit || angleStrategyDraft ? Number(maximumAssistDraft) : savedMaximumNm;
@@ -3161,16 +3167,7 @@ export default function ExoConsolePage() {
   const hasTelemetryStream = Boolean(
     info && (info.capabilities & Capability.TELEMETRY_STREAM) !== 0,
   );
-  const hasEngineeringTestStimulus = Boolean(
-    info && (info.capabilities & Capability.ENGINEERING_TEST_STIMULUS) !== 0,
-  );
-  const canEditControlConfiguration = connected && stage7InfoAccepted &&
-    hasControlConfiguration && !operation && system?.state === 0x01;
-  const canApplyControlConfiguration = connected && stage7InfoAccepted &&
-    hasControlConfiguration && !operation;
-  const canConfigureEngineeringTest = connected && stage7InfoAccepted &&
-    hasControlConfiguration && hasAssistConfiguration &&
-    hasEngineeringTestStimulus && !operation;
+
   const canEditAssistConfiguration = connected && stage7InfoAccepted &&
     hasAssistConfiguration && !operation && system?.state === 0x01;
   const canStartTelemetry = connected && stage7InfoAccepted && hasTelemetryStream &&
@@ -3182,14 +3179,7 @@ export default function ExoConsolePage() {
     controlConfig.selectedMode === ControlMode.DAMPING &&
     controlConfig.selectedReference === ReferenceSource.CONSTANT,
   );
-  const engineeringTestPrepared = Boolean(
-    controlConfig?.selectedValid &&
-    controlConfig.selectedMode === ControlMode.IMPEDANCE &&
-    controlConfig.selectedReference === ReferenceSource.ALTERNATING_SINE_TEST &&
-    assistConfig?.decodedAssistFlags.selectedValid &&
-    assistConfig.selectedMode === AssistMode.ACTIVE_PHASE &&
-    assistConfig.requestedExecutionState === AssistExecutionState.SHADOW,
-  );
+
   const assistActiveDraftAllowed = assistConfigDraft.executionState !==
     AssistExecutionState.ACTIVE || (
       hasTelemetryStream &&
@@ -3199,11 +3189,11 @@ export default function ExoConsolePage() {
       activePhaseBaseCompatible
     );
   const selectedTelemetryChannelCount = countMaskBits(telemetryChannelMask);
-  const estimatedNotifyRate = telemetryRateHz * selectedTelemetryChannelCount;
+  const estimatedFrameRate = telemetryRateHz * selectedTelemetryChannelCount + (assistDiagnosticEnabled&&supportsAssistDiagnostic(info)?80:0)+(supportsControlHealth(info)&&assistDiagnosticEnabled?23:0);
   const latestTelemetry = telemetrySamples.at(-1) ?? null;
   const scopeReception = scopeReceptionState(connected,Boolean(telemetryStatus?.streaming),lastTelemetryReceivedMs,scopeClockMs);
-  const gaitFlags = gaitStatus?.decodedGaitFlags;
-  const gaitQuality = gaitStatus?.decodedQualityFlags;
+
+
   const assistFlags = assistConfig?.decodedAssistFlags;
   const afoStatus = afoMotionStatus(assistConfig, assistTorqueLimit, system?.state);
   const leftFeedbackReady = Boolean(
@@ -3373,6 +3363,13 @@ export default function ExoConsolePage() {
   }
 
   const browserReady = bleSupported === true && secureContext === true;
+  const browserConnectionHint = secureContext === false
+    ? "当前页面不是安全上下文，请使用 http://127.0.0.1:4174/exo 或 HTTPS 地址打开。"
+    : bleSupported === false
+      ? "当前窗口未启用网页蓝牙。请打开桌面“ESP-EXO 外骨骼”专用入口，它会独立运行，无需关闭其他 Chrome 窗口。刷新此窗口不会启用蓝牙。Linux 启动脚本：web-bluetooth-console/open-chrome-linux.sh。"
+      : !browserReady
+        ? "正在检测浏览器蓝牙支持…"
+        : null;
   const connectionBadgeText = connection === "connected"
     ? `${deviceName} 已连接`
     : connection === "connecting"
@@ -3409,7 +3406,7 @@ export default function ExoConsolePage() {
           <div className="exo-global-controls"><div className={`exo-connection ${connection}`}><span/>{connectionBadgeText}</div>
             <span className={`exo-state-chip state-${system?.state ?? "unknown"}`}>{system ? productSystemStateNames[system.state] ?? system.stateName : "主控状态未读取"}</span>
             <button className="exo-button stop" disabled={!canStop} onClick={() => void runStopOperation()}>停止外骨骼</button></div></header>
-        {error && <section className="exo-alert error" role="alert"><strong>操作未完成</strong><span>{error}</span></section>}
+        {error && activePanel !== "live" && <section className="exo-alert error" role="alert"><strong>操作未完成</strong><span>{error}</span></section>}
       {info && !stage7InfoAccepted && (
         <section className="exo-alert error" role="alert">
           <strong>设备身份未通过产品协议验收。</strong>
@@ -3422,7 +3419,7 @@ export default function ExoConsolePage() {
           <span>{infoWarnings.join("；")}。该提示不会锁定 BLE v1 功能。</span>
         </section>
       )}
-        {(activePanel === "connection" || activePanel === "settings" || activePanel === "live") && <section className="exo-card exo-can-panel" aria-label="电机反馈与CAN诊断">
+        {activePanel === "settings" && <section className="exo-card exo-can-panel" aria-label="电机反馈与CAN诊断">
           <p className="exo-kicker">蓝牙与电机分别核对</p>
           <h2>电机反馈与CAN诊断</h2>
           <p>蓝牙连接只证明网页能访问主控。校准还需要两台电机的新反馈。</p>
@@ -3446,7 +3443,7 @@ export default function ExoConsolePage() {
           {feedbackRestoreNotice && <p role="status">{canStatus?.motorFlags.every((flags) => (flags & 2) !== 0) ? "左右电机已收到新反馈；已保存的方向和零位继续有效，请查看设置中的恢复状态。" : feedbackRestoreNotice}</p>}
           <p>仅请求状态上报，真实在线后才开放校准；恢复不会使能或启动电机。</p>
         </section>}
-        {supportsBoardSensors(info) && (activePanel === "connection" || activePanel === "settings" || activePanel === "live") &&
+        {supportsBoardSensors(info) && (activePanel === "connection" || activePanel === "settings") &&
           <section className="exo-card" aria-label="板载IMU与姿态">
             <p className="exo-kicker">板载传感器 · 只读快照</p>
             <h2>IMU与姿态</h2>
@@ -3459,7 +3456,7 @@ export default function ExoConsolePage() {
               })}
             </div>
             <p>{boardReadAt ? `最近读取：${boardReadAt}` : "尚未读取"}；{boardSensors[0]?.gyroCalibrated ? "陀螺仪偏置已估计" : "等待静置估计"}；{boardSensors[0]?.magFused ? "磁场参与航向融合" : "当前未使用磁场修正航向"}。</p>
-            <button className="exo-button secondary" disabled={!connected || !stage7InfoAccepted || Boolean(operation)} onClick={() => void runOperation("读取板载传感器", queryBoardSensors)}>读取IMU与姿态</button>
+            <button className="exo-button secondary" disabled={!connected || !stage7InfoAccepted || Boolean(operation)} onClick={() => void runOperation("读取板载传感器", () => queryBoardSensors(true))}>读取IMU与姿态</button>
           </section>}
         <section className="exo-panel" hidden={activePanel !== "connection"} aria-labelledby="exo-nav-connection">
           <section className="exo-hero exo-card">
@@ -3512,7 +3509,7 @@ export default function ExoConsolePage() {
             </button>
           </div>
           <p className="exo-connect-progress" aria-live="polite">
-            {connectionGuidance}
+            {browserConnectionHint ?? connectionGuidance}
           </p>
         </div>
       </section>
@@ -3703,85 +3700,15 @@ export default function ExoConsolePage() {
             </p>}
             <p className="exo-wear-footnote">已保存的零位在主控NVS，断电保留。0.11.9起，上电收到有效电机反馈后自动恢复，无需每次确认或校准；旧固件仍需手动沿用。调整安装、更换电机或机械置零后才需重新校准。这些操作不启动电机。</p>
           </section>
-          <details className="exo-advanced"><summary>左右电机详情与穿戴调试选项</summary>
-          <section className="exo-card exo-calibration-panel" aria-label="出厂配置与穿戴零位">
-        <div className="exo-card-heading">
-          <div><p className="exo-kicker">设备只读详情</p><h2>左右电机与标定读回</h2></div>
-          <span className={`exo-state-chip ${leftMappingConfirmed && rightMappingConfirmed ? "good" : "warn"}`}>
-            {leftMappingConfirmed && rightMappingConfirmed ? hasDirectionTeaching ? "出厂方向已读回" : "本次人工核对完成" : "等待方向配置"}
-          </span>
-        </div>
-        <p className="exo-operation-note">
-          以下映射来自主控配置读回。先在 IDLE 手动小幅屈曲左腿、右腿，分别观察对应电机读数；
-          方向 +1 时屈髋电机角增加，−1 时减少。核对按钮不使能、不摆腿。
-          {hasDirectionTeaching ? "左右电机映射只读，实际方向来自主控保存的出厂记录；更改方向请使用上方出厂配置。" : "映射为只读出厂参数；此处确认只对本次连接有效，不写入电机或永久保存。"}
-        </p>
-        {!hasCalibrationStatus && <p className="exo-inline-warning">连接0.10.2后可读取出厂映射、电机原始角和RAM软件零位。</p>}
-        <div className="exo-calibration-grid">
-          {([
-            [Side.LEFT, "LEFT 左腿", leftCalibration, leftJoint, leftMappingConfirmed],
-            [Side.RIGHT, "RIGHT 右腿", rightCalibration, rightJoint, rightMappingConfirmed],
-          ] as const).map(([side, label, calibration, joint, confirmed]) => (
-            <article className="exo-calibration-side" key={side}>
-              <h3>{label}</h3>
-              <div className="exo-data-grid compact">
-                <div><span>执行器槽位</span><b>{calibration?.actuator === 0 ? "A" : calibration?.actuator === 1 ? "B" : "—"}</b></div>
-                <div><span>CAN ID</span><b>{calibration && calibration.canId !== 255 ? `0x${calibration.canId.toString(16).padStart(2, "0").toUpperCase()}` : "—"}</b></div>
-                <div><span>屈曲方向</span><b>{calibration?.direction === 1 ? "+1（原始角增加）" : calibration?.direction === 2 ? "−1（原始角减少）" : "—"}</b></div>
-                <div><span>反馈年龄</span><b>{calibration && calibration.feedbackAgeMs !== 65535 ? `${calibration.feedbackAgeMs} ms` : "无有效数据"}</b></div>
-                <div><span>电机连续原始角</span><b>{calibration?.rawPositionDegrees !== null && calibration?.rawPositionDegrees !== undefined ? `${calibration.rawPositionDegrees.toFixed(3)}°` : "无有效数据"}</b></div>
-                <div><span>中立位电机偏置</span><b>{calibration?.softwareZeroDegrees !== null && calibration?.softwareZeroDegrees !== undefined ? `${calibration.softwareZeroDegrees.toFixed(3)}°` : "尚未标定"}</b></div>
-                <div><span>当前人体髋角</span><b>{joint?.decodedJointFlags.jointValid ? `${joint.positionDegrees.toFixed(3)}°` : "尚未就绪"}</b></div>
-                <div><span>软件零位</span><b>{!calibration ? "尚未读取" : calibration.decodedJointFlags.zeroValid ? "本次RAM零位有效" : "无效，需要中立位标定"}</b></div>
-              </div>
-              <p className="exo-operation-note">{confirmed ? hasDirectionTeaching ? "已读回有效出厂方向" : "本次对应与方向已人工核对" : "请在上方配置本侧对应与方向"}</p>
-            </article>
-          ))}
-        </div>
-        <div className="exo-export-row">
-          <button className="exo-button ghost" disabled={!connected || Boolean(operation) || !hasCalibrationStatus}
-            onClick={() => void runOperation("读回出厂配置与零位", async () => {
-              await querySystem(); await queryCalibration(Side.LEFT); await queryCalibration(Side.RIGHT);
-              await queryJoint(Side.LEFT); await queryJoint(Side.RIGHT);
-            })}>刷新出厂配置与零位</button>
-          <label className="exo-confirm-row"><input type="checkbox" checked={autoPolling} disabled={!connected}
-            onChange={(event) => setAutoPolling(event.target.checked)} /><span>自动刷新读数（只读）</span></label>
-          <label className="exo-confirm-row"><input type="checkbox" checked={humanWornMode}
-            disabled={Boolean(operation) || (connected && system?.state !== 0x01)}
-            onChange={(event) => { setHumanWornMode(event.target.checked); setNeutralConfirmed(false); }} />
-            <span>人体穿戴调试：START只允许低阻尼产品配置</span></label>
-        </div>
-        <div className="exo-export-row">
-          <button className="exo-button ghost" disabled={!connected || Boolean(operation) || !hasControlConfiguration}
-            onClick={() => void runOperation("恢复穿戴产品待机", restoreProductControlConfiguration)}>恢复产品低阻尼待机</button>
-        </div>
-        <p className="exo-operation-note">
-          {hasCalibrationStatus && !factoryMappingConfirmed ? "先核对左右腿，再确认中立位并保存零位。" : "零位状态由设备读回确认。"}
-          {humanWornMode && !humanBaseCompatible && " 当前基础配置尚未读回为低阻尼产品配置，START保持锁定。"}
-          SHADOW的新策略附加助力为0，基础控制仍可能产生阻尼。AFO ACTIVE入口以本次固件和策略身份读回为准。
-        </p>
-      </section>
-          </details>
-          <details className="exo-advanced"><summary>单侧校准与清除零位</summary>
-          <p className="exo-operation-note">单侧校准同样需要上方当前穿戴中立位确认。</p>
-
-          <div className="exo-action-grid">
-            <button className="exo-button secondary" disabled={!canCaptureLeftZero} onClick={() => void runOperation("左髋归零", () => captureZero(Side.LEFT))}>左髋归零</button>
-            <button className="exo-button secondary" disabled={!canCaptureRightZero} onClick={() => void runOperation("右髋归零", () => captureZero(Side.RIGHT))}>右髋归零</button>
-            <button className="exo-button secondary wide" disabled={!canCaptureBothZeros} onClick={() => void runOperation("双髋依次归零", captureBothZeros)}>双髋依次归零</button>
 
 
-            <button className="exo-button danger wide" disabled={!connected || !stage7InfoAccepted || Boolean(operation) || system?.state !== 0x01} onClick={() => void runOperation("清除双侧零位", clearBothZeros)}>清除双侧 RAM 零位</button>
-          </div>
-
-          </details>
         </section>
         <section className="exo-panel" hidden={activePanel !== "motion"} aria-labelledby="exo-nav-motion">
 
 <article className="exo-card exo-motion-plan">
-  <div className="exo-card-heading"><div><p className="exo-kicker">左右独立调节</p><h2>助力等级</h2></div>
+  <div className="exo-card-heading"><div><p className="exo-kicker">左右独立调节</p><h2>{adaptiveStrategyDraft?"高斯助力配置":"助力等级"}</h2></div>
     <span className={`exo-state-chip ${assistFlags?.realOutputEnabled ? "warn" : "muted"}`}>{afoStatus?.label ?? (!assistConfig ? "助力状态未读取" : assistFlags?.realOutputEnabled ? "助力输出中" : "附加助力关闭")}</span></div>
-  <p className="exo-operation-note">选择助力模式，调节左右等级和最大力矩，保存后点击启动。</p>
+  <p className="exo-operation-note">{adaptiveStrategyDraft?"调节双侧曲线并查看步态联动，写入设备并读回后，再单独启动。":"选择助力模式，调节左右等级和最大力矩，保存后点击启动。"}</p>
   <div className="exo-motion-controls"><label><span>助力策略</span>
     <select aria-label="助力策略" value={assistConfigDraft.strategyId}
       disabled={Boolean(operation) || (connected && system?.state !== 0x01)}
@@ -3789,7 +3716,7 @@ export default function ExoConsolePage() {
         const strategy = Number(event.target.value);
         setAssistConfigDraft((draft) => ({...draft, strategyId: String(strategy),
           selectedMode: strategy === 5 ? AssistMode.ADAPTIVE_GAUSSIAN : strategy === 4 ? AssistMode.ANGLE_THRESHOLD : strategy === 2 ? AssistMode.ACTIVE_PHASE : AssistMode.TRANSPARENT,
-          profileId: strategy === 2 ? "1" : "0", executionState: strategy === 5 ? AssistExecutionState.ACTIVE : AssistExecutionState.SHADOW}));
+          profileId: strategy === 2 ? (gaitOriginForFirmware(info?.firmware)===3?"2":"1") : "0", executionState: strategy === 5 ? AssistExecutionState.ACTIVE : AssistExecutionState.SHADOW}));
         // 按目标策略限制草稿；常规AFO保留合法的0–5 N·m设置。
         setMaximumAssistDraft((draft) => assistMaximumDraftForStrategy(draft, strategy,
           info ? adaptiveBenchIdentity() : undefined, assistTorqueLimit?.hardMaximumNm ?? null));
@@ -3802,9 +3729,15 @@ export default function ExoConsolePage() {
     </select></label></div>
   <p className="exo-motion-note">设备已保存策略：{assistConfig?.strategyName ?? "尚未读取"}。切换选项只修改草稿。</p>
   {afoStatus && <p className="exo-motion-note" role="status">{afoStatus.description}</p>}
-  {adaptiveStrategyDraft && <p className="exo-motion-note">左右髋分别跟随步态相位输出助力，沿用下方等级、力矩上限和启动/停止。
+  {adaptiveStrategyDraft && <p className="exo-motion-note">左右髋跟随最终有效参考计算双高斯力矩。下方直接调节双侧幅值、中心及宽度，启动/停止入口不变。
     {connected && !supportsAdaptiveAssistMode(info ?? undefined) && " 当前设备为旧版AFO固件；升级0.11.8后可直接使用此助力模式。"}
   </p>}
+  <div hidden={!adaptiveStrategyDraft}><GaussianTuning onDraft={trackGaussianDraft} savedMaximum={assistTorqueLimit?.selectedMaximumNm??null}
+    deviceMaximum={info?adaptiveNominalMaximumNm(adaptiveBenchIdentity()):null} deviceSupported={supportsGaussianDevice(info?.firmware)} canSave={canEditAssistConfiguration&&supportsGaussianDevice(info?.firmware)}
+    execution={assistConfigDraft.executionState} onExecution={n=>setAssistConfigDraft(d=>({...d,executionState:n}))}
+    deviceMessage={connected?gaussianDeviceMessage:"设备未连接；可离线预览，连接 0.11.45–0.11.48 后写入。"}
+    onSave={d=>void runOperation("写入双侧高斯曲线",async()=>{try{await saveGaussian(d);}catch(e){setGaussianDeviceMessage("写入未完成或未核对一致，禁止按新草稿启动");throw e;}})}
+    onRead={()=>void runOperation("核对设备曲线",async()=>{const intended=structuredClone(gaussianDraftRef.current);const rows=await readGaussianPair();const limit=await queryAssistTorqueLimit();setGaussianDeviceMessage(gaussianReadbackMatches(intended,rows)&&limit.selectedMaximumNm===gaussianMaximum(intended)?`设备曲线代次 ${rows[0].generation} 与当前草稿一致` : "设备曲线与当前草稿不同或未配置，请先写入并读回");})} /></div>
   {angleStrategyDraft && <div className="exo-assist-maximum">
     <label><span>前抬角度阈值（°）</span><div>
       <input aria-label="前抬角度阈值（°）" type="number" min="1" max="60" step="0.01"
@@ -3858,6 +3791,7 @@ export default function ExoConsolePage() {
         <small>{pulseExitDescriptions[status.exitReason]}</small></>}
     </div>)}</div>
   </div>}
+  <div hidden={adaptiveStrategyDraft}>
   <div className="exo-assist-maximum">
     <label><span>{angleStrategyDraft ? "START锁存最大助力力矩（N·m）" : "最大附加助力力矩（N·m）"}</span>
       <div><input aria-label="最大附加助力力矩（N·m）" type="number" min="0" max={maximumHardNm} step="0.001"
@@ -3897,6 +3831,7 @@ export default function ExoConsolePage() {
         if(pulse) await writePulseConfiguration(pulse);
       })}>保存助力设置并读回</button></div>
   <p className="exo-motion-note">真实助力在启动后生效；保存设置不会自动启动。观察模式仅用于调试。</p>
+  </div>
 </article>
 <article className="exo-card exo-motion-start">
   <div className="exo-card-heading"><div><p className="exo-kicker">穿戴校准后执行</p><h2>开始与停止</h2></div>
@@ -3905,406 +3840,17 @@ export default function ExoConsolePage() {
   <p className="exo-operation-note">{actionReadinessText}</p>
   <p className="exo-operation-note">启动与停止均等待主控确认最终状态。BLE断开不会自动停止外骨骼。</p>
 </article>
-<details className="exo-advanced"><summary>AFO工程调试与日志（可选）</summary>
-{assistConfig?.strategyVersion===5 && <button className="exo-button secondary" disabled={!connected || Boolean(operation)} onClick={()=>void runOperation("准备旧版试验参数",prepareAdaptiveTrialProfile)}>准备旧版试验参数</button>}
-<AdaptiveWorkbench onChartView={receiveAdaptiveChart} />
-</details>
 
-          <details className="exo-advanced"><summary>高级助力参数与设备门禁</summary><article className="exo-card exo-assist-card">
-          <div className="exo-card-heading">
-            <div>
-              <p className="exo-kicker">阶段 10 · 相位助力策略</p>
-              <h2>助力模式与策略</h2>
-            </div>
-            <span className={`exo-state-chip ${
-              !hasAssistConfiguration
-                ? "muted"
-                : assistFlags?.realOutputEnabled ? "warn"
-                  : assistFlags?.selectedValid ? "good" : "warn"
-            }`}>
-              {!hasAssistConfiguration
-                ? info ? "固件未支持" : "等待连接"
-                : assistConfig?.executionStateName ?? "等待读回"}
-            </span>
-          </div>
-
-          <p className="exo-active-contract">
-            <strong>产品 ACTIVE 启动合同</strong>
-            产品 ACTIVE 不下发位置步态轨迹。START 后必须由人体先带动双髋；
-            相位曲线策略：固件只有看到本次 START 之后 LEFT、RIGHT 各自出现至少一个新的髋屈曲峰，
-            且相位与置信度达到要求，才会从 0 开始渐入助力力矩。
-            角度阈值策略：每侧先回到退出阈值以下，再前抬超过正阈值才触发；无需相位锁定。
-            ALTERNATING_SINE_TEST 工程激励只能配合 SHADOW 验证，禁止用于 ACTIVE。
-          </p>
-
-          {!hasAssistConfiguration ? (
-            <p className="exo-capability-empty">
-              {info
-                ? "当前固件未声明 ASSIST_CONFIGURATION capability，网页不会发送未知助力命令。"
-                : "连接后将根据设备 capability 自动发现并读取助力配置。"}
-            </p>
-          ) : (
-            <>
-              <div className="exo-control-summary exo-assist-summary">
-                <div><span>已选择</span><b>{assistFlags?.selectedValid ? assistConfig?.selectedModeName : "—"}</b></div>
-                <div><span>本轮活动</span><b>{assistFlags?.activeValid ? assistConfig?.activeModeName : "NONE"}</b></div>
-                <div><span>请求执行</span><b>{assistConfig?.requestedExecutionStateName ?? "—"}</b></div>
-                <div><span>当前有效</span><b>{assistConfig?.executionStateName ?? "—"}</b></div>
-                <div><span>策略</span><b>{assistConfig ? `${assistConfig.strategyName} v${assistConfig.strategyVersion}` : "—"}</b></div>
-                <div><span>曲线 / 代次</span><b>{assistConfig ? `profile ${assistConfig.profileId} / gen ${assistConfig.configGeneration}` : "—"}</b></div>
-                <div><span>不可用原因</span><b>{assistUnavailableReasonLabel(assistConfig)}</b></div>
-              </div>
-
-              <div className="exo-assist-sensors">
-                <div>
-                  <span>所需传感器 {formatHexMask(assistConfig?.requiredSensorMask)}</span>
-                  <b>{sensorMaskDescription(assistConfig?.decodedRequiredSensorMask)}</b>
-                </div>
-                <div>
-                  <span>已有传感器 {formatHexMask(assistConfig?.availableSensorMask)}</span>
-                  <b>{sensorMaskDescription(assistConfig?.decodedAvailableSensorMask)}</b>
-                </div>
-              </div>
-
-              <div className="exo-control-selectors exo-assist-selectors">
-                <label>
-                  <span>产品助力模式</span>
-                  <select
-                    value={assistConfigDraft.selectedMode}
-                    disabled={!canEditAssistConfiguration}
-                    onChange={(event) => setAssistConfigDraft((draft) => ({
-                      ...draft,
-                      selectedMode: Number(event.target.value),
-                      profileId: Number(event.target.value) === AssistMode.ACTIVE_PHASE ? "1" : "0",
-                      executionState: AssistExecutionState.SHADOW,
-                      strategyId: defaultStrategyIdForMode(
-                        Number(event.target.value),
-                      ),
-                    }))}
-                  >
-                    {[AssistMode.TRANSPARENT, AssistMode.ACTIVE_PHASE, AssistMode.ASSIST_AS_NEEDED, AssistMode.ANGLE_THRESHOLD, AssistMode.ADAPTIVE_GAUSSIAN]
-                      .map((mode) => <option key={mode} value={mode}>{assistModeNames[mode]}</option>)}
-                  </select>
-                </label>
-                <label>
-                  <span>请求执行态</span>
-                  <select
-                    value={assistConfigDraft.executionState}
-                    disabled={!canEditAssistConfiguration}
-                    onChange={(event) => setAssistConfigDraft((draft) => ({
-                      ...draft,
-                      executionState: Number(event.target.value),
-                    }))}
-                  >
-                    {[AssistExecutionState.DISABLED, AssistExecutionState.SHADOW,
-                      AssistExecutionState.ACTIVE]
-                      .map((state) => (
-                        <option
-                          key={state}
-                          value={state}
-                          disabled={state === AssistExecutionState.ACTIVE && (
-                            !hasTelemetryStream || !activePhaseBaseCompatible ||
-                            (assistConfigDraft.selectedMode !== AssistMode.ACTIVE_PHASE && !(hasPulseAssist && angleStrategyDraft) &&
-                              !(adaptiveStrategyDraft && adaptiveBenchAvailable && adaptiveBenchBaseCompatible))
-                          )}
-                        >
-                          {assistExecutionStateNames[state]}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                {([
-                  ["策略 ID", "strategyId", 255],
-                  ["曲线 ID", "profileId", 255],
-                  ["LEFT 助力等级（%）", "leftLevelPercent", 100],
-                  ["RIGHT 助力等级（%）", "rightLevelPercent", 100],
-                ] as const).map(([label, field, maximum]) => (
-                  <label key={field}>
-                    <span>{label}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      max={maximum}
-                      step="1"
-                      value={assistConfigDraft[field]}
-                      disabled={!canEditAssistConfiguration}
-                      onChange={(event) => setAssistConfigDraft((draft) => ({
-                        ...draft,
-                        [field]: event.target.value,
-                      }))}
-                    />
-                  </label>
-                ))}
-              </div>
-
-              <div className="exo-flags" aria-label="助力策略标志">
-                <Flag ok={Boolean(assistFlags?.selectedValid)}>选择有效</Flag>
-                <Flag ok={Boolean(assistFlags?.activeValid)}>活动有效</Flag>
-                <Flag ok={Boolean(assistFlags?.locked)}>配置锁存</Flag>
-                <Flag ok={Boolean(assistFlags?.strategyReady)}>策略就绪</Flag>
-                <Flag ok={Boolean(assistFlags?.sensorsReady)}>传感器齐备</Flag>
-                <Flag ok={Boolean(assistFlags?.suggestionValid)}>建议命令有效</Flag>
-                <Flag ok={assistConfig?.executionState === AssistExecutionState.ACTIVE
-                  ? Boolean(assistFlags?.realOutputEnabled)
-                  : !Boolean(assistFlags?.realOutputEnabled)}>
-                  {assistFlags?.realOutputEnabled ? "真实助力已开启" : "真实输出关闭"}
-                </Flag>
-                {Boolean(assistFlags?.unknown) && <Flag ok={false}>未知助力位</Flag>}
-              </div>
-
-              <div className="exo-assist-actions">
-                <div className="exo-assist-contracts">
-                  <p className="exo-shadow-note">
-                    <strong>SHADOW 只计算建议命令，不改变真实 CAN 输出。</strong>
-                    阶段10的 ACTIVE 允许相位曲线或角度阈值策略叠加在
-                    DAMPING + CONSTANT，并且配置只能在 IDLE 写入。
-                    {!activePhaseBaseCompatible && hasTelemetryStream && (
-                      <em> 当前基础配置不兼容，ACTIVE 已锁定；请先在下方应用 DAMPING + CONSTANT。</em>
-                    )}
-                  </p>
-                </div>
-                <div className="exo-command-buttons">
-                  <button
-                    className="exo-button ghost"
-                    disabled={!connected || !hasAssistConfiguration || Boolean(operation)}
-                    onClick={() => void runOperation("读回助力配置", async () => {
-                      await queryAssistConfig();
-                    })}
-                  >
-                    读回助力配置
-                  </button>
-                  <button
-                    className="exo-button primary"
-                    disabled={!canEditAssistConfiguration || !assistActiveDraftAllowed || (angleStrategyDraft && !hasPulseAssist)}
-                    onClick={() => void runOperation("写入助力配置并读回", async () => {
-                      await writeAssistConfig();
-                    })}
-                  >
-                    写入助力配置并读回
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
-        </article></details>
-          <details className="exo-advanced"><summary>基础控制与工程调试</summary><p className="exo-operation-note">工程轨迹只用于台架验证，人体穿戴请保留低阻尼配置。</p><section className="exo-card exo-control-card">
-        <div className="exo-card-heading">
-          <div>
-            <p className="exo-kicker">阶段 8 控制配置</p>
-            <h2>模式、参考源与左右五元命令</h2>
-          </div>
-          <span className={`exo-state-chip ${hasControlConfiguration ? "good" : "muted"}`}>
-            {hasControlConfiguration ? "设备支持" : "固件未声明能力"}
-          </span>
-        </div>
-
-        <div className="exo-control-summary">
-          <div>
-            <span>已选择</span>
-            <b>{controlConfig?.selectedValid
-              ? `${controlConfig.selectedModeName} / ${controlConfig.selectedReferenceName}`
-              : "—"}</b>
-          </div>
-          <div>
-            <span>本轮活动</span>
-            <b>{controlConfig?.activeValid
-              ? `${controlConfig.activeModeName} / ${controlConfig.activeReferenceName}`
-              : "NONE（尚未 START）"}</b>
-          </div>
-          <div>
-            <span>修改门</span>
-            <b>{system?.state === 0x01 ? "IDLE：允许写入" : `${system?.stateName ?? "未知"}：先 STOP`}</b>
-          </div>
-        </div>
-
-        <div className="exo-control-selectors">
-          <label>
-            <span>控制模式</span>
-            <select
-              value={selectedMode}
-              disabled={!canEditControlConfiguration}
-              onChange={(event) => {
-                const mode = Number(event.target.value);
-                setSelectedMode(mode);
-                // SINE 在阶段 8 只属于阻抗模式。离开 IMPEDANCE 时立即恢复
-                // CONSTANT，避免界面保留一个固件必然拒绝的组合。
-                if (mode !== ControlMode.IMPEDANCE) {
-                  setSelectedReference(ReferenceSource.CONSTANT);
-                }
-              }}
-            >
-              {[
-                ControlMode.HOLD,
-                ControlMode.POSITION,
-                ControlMode.VELOCITY,
-                ControlMode.TORQUE,
-                ControlMode.DAMPING,
-                ControlMode.IMPEDANCE,
-              ].map((mode) => <option key={mode} value={mode}>{controlModeNames[mode]}</option>)}
-            </select>
-          </label>
-          <label>
-            <span>参考源</span>
-            <select
-              value={selectedReference}
-              disabled={!canEditControlConfiguration ||
-                selectedMode !== ControlMode.IMPEDANCE}
-              onChange={(event) => setSelectedReference(Number(event.target.value))}
-            >
-              <option value={ReferenceSource.CONSTANT}>{referenceSourceNames[ReferenceSource.CONSTANT]}</option>
-              <option
-                value={ReferenceSource.SINE}
-                disabled={selectedMode !== ControlMode.IMPEDANCE}
-              >
-                {referenceSourceNames[ReferenceSource.SINE]}
-              </option>
-            </select>
-          </label>
-          <div className="exo-command-buttons">
-            <button
-              className="exo-button ghost"
-              disabled={!connected || !hasControlConfiguration || Boolean(operation)}
-              onClick={() => void runOperation("读回控制配置", async () => {
-                await queryControlConfig();
-                await queryJointCommand(Side.LEFT);
-                await queryJointCommand(Side.RIGHT);
-              })}
-            >
-              读回全部配置
-            </button>
-            <button
-              className="exo-button primary"
-              disabled={!canEditControlConfiguration}
-              onClick={() => void runOperation("写入模式并读回", async () => {
-                await writeControlConfig();
-              })}
-            >
-              写入模式并读回
-            </button>
-          </div>
-        </div>
-
-        <div className="exo-command-grid">
-          <JointCommandEditor
-            title="LEFT 左髋五元命令"
-            side={Side.LEFT}
-            draft={leftCommandDraft}
-            readback={leftCommand}
-            unavailable={!connected || !hasControlConfiguration || Boolean(operation)}
-            writeDisabled={!canEditControlConfiguration}
-            onDraft={setLeftCommandDraft}
-            onRead={() => void runOperation("读回 LEFT 五元命令", async () => {
-              await queryJointCommand(Side.LEFT);
-            })}
-            onWrite={() => void runOperation("写入 LEFT 五元命令", async () => {
-              await writeJointCommand(Side.LEFT, leftCommandDraft);
-            })}
-          />
-          <JointCommandEditor
-            title="RIGHT 右髋五元命令"
-            side={Side.RIGHT}
-            draft={rightCommandDraft}
-            readback={rightCommand}
-            unavailable={!connected || !hasControlConfiguration || Boolean(operation)}
-            writeDisabled={!canEditControlConfiguration}
-            onDraft={setRightCommandDraft}
-            onRead={() => void runOperation("读回 RIGHT 五元命令", async () => {
-              await queryJointCommand(Side.RIGHT);
-            })}
-            onWrite={() => void runOperation("写入 RIGHT 五元命令", async () => {
-              await writeJointCommand(Side.RIGHT, rightCommandDraft);
-            })}
-          />
-        </div>
-
-        <div className="exo-control-footer">
-          <p className="exo-operation-note">
-            手机只在 IDLE 写一次静态配置；ESP32 在本地 100 Hz 生成命令。网页不会通过 BLE 连续发送五元命令。IMPEDANCE + SINE 时，q 表示相对本次 START 中心的偏置（默认 0°），不是电机绝对角度。RUNNING 中请先 STOP，再修改并读回，最后单独 START。
-          </p>
-          <button
-            className="exo-button secondary"
-            disabled={!canApplyControlConfiguration}
-            onClick={() => void runOperation(
-              "STOP、应用全部控制配置并读回",
-              applyAllControlConfiguration,
-            )}
-          >
-            STOP → 应用全部 → 读回
-          </button>
-        </div>
-      </section> <section className="exo-card exo-engineering-test-card">
-        <div className="exo-card-heading">
-          <div>
-            <p className="exo-kicker">隔离工程验收 · 非产品功能</p>
-            <h2>工程验证激励</h2>
-          </div>
-          <span className={`exo-state-chip ${
-            engineeringTestPrepared ? "warn" : hasEngineeringTestStimulus ? "good" : "muted"
-          }`}>
-            {engineeringTestPrepared
-              ? "TEST + SHADOW 已准备"
-              : hasEngineeringTestStimulus ? "设备支持" : info ? "固件未支持" : "等待连接"}
-          </span>
-        </div>
-
-        <p className="exo-operation-note">
-          该入口让外骨骼以低幅左右交替正弦产生可重复的编码器运动，只用于验证
-          <strong>反馈、步态估相、建议力矩和遥测</strong>链路。它固定使用
-          IMPEDANCE + ALTERNATING_SINE_TEST 和 ACTIVE_PHASE + SHADOW，
-          <strong>禁止 ACTIVE，不代表产品助力模式，也不能用于人体助力效果评价。</strong>
-        </p>
-
-        {!hasEngineeringTestStimulus ? (
-          <p className="exo-capability-empty">
-            {info
-              ? "当前固件未声明 ENGINEERING_TEST_STIMULUS capability；网页不会发送工程激励参考。0.10.0 产品功能仍保持兼容。"
-              : "连接 0.10.1 工程固件后，页面才会开放这个隔离入口。"}
-          </p>
-        ) : (
-          <div className="exo-command-buttons">
-            <button
-              className="exo-button primary"
-              disabled={!canConfigureEngineeringTest}
-              onClick={() => void runOperation(
-                "准备隔离工程验证激励",
-                prepareEngineeringTestStimulus,
-              )}
-            >
-              一键准备 TEST + SHADOW
-            </button>
-            <button
-              className="exo-button secondary"
-              disabled={!canConfigureEngineeringTest}
-              onClick={() => void runOperation(
-                "恢复产品待机配置",
-                restoreProductControlConfiguration,
-              )}
-            >
-              恢复产品 DAMPING + CONSTANT
-            </button>
-          </div>
-        )}
-        <p className="exo-operation-note">
-          “一键准备”只写入并读回配置，不会自动 START。结束验证后点击恢复按钮，
-          页面会写入 TRANSPARENT + DISABLED 和 DAMPING + CONSTANT。工程配置固定左右
-          q=0°、dq=0°/s、τ=0 N·m、Kp=5.0、Kd=0.1；恢复后 Kp=0、Kd=0.1。
-        </p>
-      </section></details>
         </section>
         <section className="exo-panel" hidden={activePanel !== "live"} aria-labelledby="exo-nav-live">
-          <article className="exo-card">
-            <h2>AFO相位与助力方向</h2>
-            <p className="exo-operation-note">这里显示AFO记录的同时间轴对照。USB采集在“运动 → AFO工程调试与日志”中由人工开始，切换栏目后继续采集；也可导入已保存日志查看历史图。下面原有BLE示波器的步态相位来自HIP_EVENT_TBE。</p>
-            {adaptiveChartView ? <AdaptiveDirectionChart {...adaptiveChartView} /> : <p>尚无AFO对照数据。已有采集文件可以直接导入，无需重采。</p>}
-            <button className="exo-button secondary" onClick={() => setActivePanel("motion")}>前往AFO采集与日志导入</button>
-          </article>
-          <section className="exo-card exo-telemetry-card">
+          <section className="exo-card exo-telemetry-card" aria-label="统一实时波形">
+        {error && <p className="exo-inline-warning" role="alert">{error}</p>}
         <div className="exo-card-heading">
           <div>
-            <p className="exo-kicker">左右髋 · 实时采集</p>
-            <h2>实时波形示波器</h2>
+            <p className="exo-kicker">{playback.data ? "髋部与 IMU · 历史记录" : "髋部与 IMU · 实时采集"}</p>
+            <h2>{playback.data ? "历史记录回放" : "实时波形示波器"}</h2>
           </div>
-          <span className={`exo-state-chip ${
+          <span hidden={bodyView} className={`exo-state-chip ${
             telemetryStatus?.streaming ? "good" : hasTelemetryStream ? "muted" : "warn"
           }`}>
             {telemetryStatus?.streaming
@@ -4313,9 +3859,14 @@ export default function ExoConsolePage() {
           </span>
         </div>
 
+        <BodyScope expectedBoot={connected?info?.bootId:undefined} usbBusy={recording.usb.connected||recording.usb.busy}
+          visible={activePanel === "live"} synchronized={bodyView} externalReplay={!!playback.data}
+          onSynchronizedChange={value=>{setBodyView(value);if(value)playback.close();}}>
+        <div hidden={!!playback.data}>
+        <p className="exo-scope-hint" role="status">{imuReadError?`IMU 蓝牙读取失败：${imuReadError}；稍后自动重试。`:"IMU 随蓝牙遥测持续读取（目标约 8 Hz，随蓝牙延迟调整）；与髋部一起记录回放，按网页接收时间显示，非控制帧同步采样。"}</p>
         <div className="exo-scope-toolbar">
           <div className={`exo-scope-status ${scopeReception}`} role="status">
-            <i/><strong>{scopeReception==="live"?"LIVE · 数据更新中":scopeReception==="stale"?"数据中断":scopeReception==="waiting"?"等待首帧":scopeReception==="disconnected"?"请连接外骨骼":"采集已停止"}</strong>
+            <i/><strong>{telemetryDisplayPaused&&scopeReception==="live"?"显示已暂停 · 采集继续":scopeReception==="live"?"LIVE · 数据更新中":scopeReception==="stale"?"数据中断":scopeReception==="waiting"?"等待首帧":scopeReception==="disconnected"?"请连接外骨骼":"采集已停止"}</strong>
             <span>{lastTelemetryReceivedMs===null?"尚无新数据":`末帧 ${Math.max(0,scopeClockMs-lastTelemetryReceivedMs)/1000 < 1 ? "<1" : (Math.max(0,scopeClockMs-lastTelemetryReceivedMs)/1000).toFixed(1)} s前`}</span>
           </div>
           <label>时间窗口<select aria-label="波形时间窗口" value={scopeWindowSeconds} onChange={e=>setScopeWindowSeconds(Number(e.target.value))}>{[2,5,10,20,30].map(v=><option key={v} value={v}>{v} 秒</option>)}</select></label>
@@ -4324,13 +3875,20 @@ export default function ExoConsolePage() {
           <label className="scope-check right"><input type="checkbox" checked={scopeShowRight} onChange={e=>setScopeShowRight(e.target.checked)}/>RIGHT 右髋</label>
           <label className="scope-check"><input type="checkbox" checked={telemetryAutoStart} onChange={e=>{telemetryAutoAttemptRef.current=null;setTelemetryAutoStart(e.target.checked);}}/>进入实时页自动采集</label>
         </div>
+        {telemetryReceiveError&&<p className="exo-inline-warning" role="alert">{telemetryReceiveError}</p>}
+        {telemetryDisplayPaused&&<button className="exo-button primary" onClick={()=>{telemetryDisplayPausedRef.current=false;setTelemetryDisplayPaused(false);setTelemetrySamples(telemetryCaptureRef.current.recent(SCOPE_BUFFER_SAMPLES));}}>继续显示最新波形</button>}
+        {connected&&hasTelemetryStream&&["stale","waiting","stopped"].includes(scopeReception)&&<div className="exo-operation-note" role="status">
+          <span>{telemetryWatchdogRef.current.stalled(scopeClockMs)&&telemetryWatchdogRef.current.attempts>=2?"自动恢复后仍未收到波形，请重试采集；若仍失败，请重新连接蓝牙。":telemetryWatchdogRef.current.requested?"正在等待新的波形采样；中断后会自动尝试恢复。":"采集未开启，点击下方按钮开始接收波形。"}</span>
+          <button className="exo-button primary" disabled={!!operation||!telemetryCharacteristicReady} onClick={()=>{telemetryWatchdogRef.current.attempts=0;telemetryDisplayPausedRef.current=false;setTelemetryDisplayPaused(false);void runOperation("重新建立实时采集",()=>startTelemetry(true));}}>重新建立实时采集</button>
+        </div>}
+        <details className="exo-scope-settings"><summary>采集设置</summary>
         {scopeReception==="stale"&&<p className="exo-inline-warning">超过1.5秒未收到新遥测，当前保留的是历史波形。请检查蓝牙与设备推流；重新开始采集不会启动电机。</p>}
         {scopeReception==="stopped"&&<p className="exo-scope-hint">采集已停止，点击“开始遥测”后显示真实波形。连接蓝牙不等于开启遥测。</p>}
         {!hasTelemetryStream ? (
-          <p className="exo-capability-empty">
+          <p className="exo-operation-note">
             {info
-              ? "当前设备未声明 TELEMETRY_STREAM；仍可使用上方阶段9低频轮询。"
-              : "连接0.10.0设备后，可按需启动独立遥测流。"}
+              ? "设备未支持波形遥测。"
+              : "连接设备后可开始采集。"}
           </p>
         ) : (
           <>
@@ -4349,7 +3907,7 @@ export default function ExoConsolePage() {
                   disabled={Boolean(telemetryStatus?.streaming) || Boolean(operation)}
                   onChange={(event) => setTelemetryRateHz(Number(event.target.value) as 5 | 10 | 20)}
                 >
-                  {[5, 10, 20].map((rate) => <option key={rate} value={rate}>{rate} Hz</option>)}
+                  {[5, 10, 20].map((rate) => <option key={rate} value={rate} disabled={rate===20&&assistDiagnosticEnabled&&supportsAssistDiagnostic(info)}>{rate} Hz</option>)}
                 </select>
               </label>
               <div className="exo-telemetry-channels" aria-label="遥测通道">
@@ -4365,17 +3923,10 @@ export default function ExoConsolePage() {
                   </label>
                 ))}
               </div>
-              <div className="exo-telemetry-rate-note">
-                <span>有效 mask {formatHexMask(telemetryChannelMask)}</span>
-                <b>预计 {estimatedNotifyRate} Notify/s</b>
-                <small>
-                  默认行走波形：角度、速度、相位、置信度与两种助力，10 Hz / 0x007B。多通道优先使用10 Hz；缺失或无效的数据不会补成0。
-                </small>
-              </div>
             </div>
 
             </details>
-            {estimatedNotifyRate>80&&<p className="exo-inline-warning">当前预计{estimatedNotifyRate} Notify/s；多通道20 Hz可能积压。建议改为10 Hz，并观察丢样本和队列计数。</p>}
+            {telemetryRateHz===20&&<p className="exo-inline-warning">多通道20 Hz可能积压。建议使用10 Hz，并观察丢样本和队列计数。</p>}
             <div className="exo-command-buttons exo-telemetry-actions">
               <button
                 className="exo-button primary"
@@ -4413,7 +3964,7 @@ export default function ExoConsolePage() {
               <div><span>STREAM</span><b>{telemetryStatus?.streamSequence ?? "—"}</b></div>
               <div><span>ACTIVATION EPOCH</span><b>{latestTelemetry?.activationEpochLow16 ?? "—"}</b></div>
               <div><span>网页完整时刻</span><b>{telemetryStats.uniqueSampleCount}</b></div>
-              <div><span>接收 Notify</span><b>{telemetryStats.packetCount}</b></div>
+              <div><span>接收通道帧</span><b>{telemetryStats.packetCount}</b></div>
               <div><span>设备成功 Notify</span><b>{telemetryStatus?.notifySuccessCount ?? "—"}</b></div>
               <div><span>设备丢样本</span><b>{telemetryStatus?.droppedSampleCount ?? "—"}</b></div>
               <div><span>网页序号缺口</span><b>{telemetryStats.webMissingSampleCount}</b></div>
@@ -4422,13 +3973,6 @@ export default function ExoConsolePage() {
               <div><span>实际助力门</span><b>{latestTelemetry?.realOutputEnabled ? "ENABLED" : "OFF"}</b></div>
             </div>
 
-            <p className="exo-operation-note">
-              {telemetryDisplayPaused
-                ? "图表已冻结，但内存采集、序号检查和设备推流仍在继续。"
-                : `横轴为主控时间，显示最近${scopeWindowSeconds}秒；缺帧处断线，临时图表缓存最多保留10000个时刻。需要保存整段试走请使用下方“开始记录”。`}
-              遥测断开只停止数据流，不会向系统状态机发送 STOP。
-            </p>
-
             <div className="exo-export-row">
               <button className="exo-button ghost" disabled={!telemetryCaptureRef.current.length} onClick={exportTelemetryCsv}>导出遥测 CSV</button>
               <button className="exo-button ghost" disabled={!telemetryCaptureRef.current.length} onClick={exportTelemetryJsonl}>导出遥测 JSONL</button>
@@ -4436,143 +3980,24 @@ export default function ExoConsolePage() {
             </div>
           </>
         )}
-        <WalkRecordingPanel recording={recording}
+        </details>
+        </div>
+        <WalkRecordingPanel compact recording={recording}
+          onReplay={openSavedRecording} onOpenRecords={openRecordingLibrary}
           canStart={connected&&hasTelemetryStream&&telemetryCharacteristicReady&&!operation}
           start={()=>void runOperation("开始行走记录",startWalkRecording)}/>
-        <div className="exo-operation-note" role="status" aria-label="助力配置读回与波形说明">
-          <p>最近读回的设备配置：{assistConfig
-            ? `${assistConfig.strategyName}；请求 ${assistConfig.requestedExecutionStateName}；有效 ${assistConfig.executionStateName}；左 ${assistConfig.leftLevelPercent}% / 右 ${assistConfig.rightLevelPercent}%；最大附加力矩 ${savedMaximumNm === null ? "未读取" : `${savedMaximumNm.toFixed(3)} N·m`}`
-            : "尚未读取，请先连接设备。"}</p>
-          {!connected && <p>设备未连接；保留的波形和配置不能代表当前设备状态。</p>}
-          {assistConfig && !assistConfig.decodedAssistFlags.activeValid && <p>最近读回时助力未启动。关节运动可以产生相位曲线，保存或选择策略不会启动助力。</p>}
-          {assistConfig && (assistConfig.leftLevelPercent===0 || assistConfig.rightLevelPercent===0) &&
-            <p>{assistConfig.leftLevelPercent===0 && "左侧等级为0%，该侧附加助力关闭。"}{assistConfig.rightLevelPercent===0 && "右侧等级为0%，该侧附加助力关闭。"}</p>}
-          <p>下方相位和置信度来自髋角事件估计（HIP_EVENT_TBE）；即使显示正常，也不能证明AFO已经锁相或获准输出。</p>
-          {assistConfig&&<p>助力状态：{assistUnavailableReasonDescriptions[assistConfig.unavailableReason]??assistConfig.unavailableReasonName}</p>}
-          {afoStatuses.map((status,side)=>status&&<p key={side}>
-            {side===0?"左侧":"右侧"}AFO：{afoFaultDescription(status.faults)}。
-            {status.firstPresent&&`本轮首次故障：${afoFaultDescription(status.firstFaults)}；主控时间 ${(status.firstTimestampMs/1000).toFixed(3)} s，角度 ${status.firstPositionDeg??"未知"}°，速度 ${status.firstVelocityDegS??"未知"}°/s，源间隔 ${status.firstSourceIntervalMs} ms。`}
-          </p>)}
-          {adaptiveSelected && info?.firmware.join(".")==="0.11.7" &&
-            <p>当前0.11.7的AFO预设窗口为−20°～20°、角速度绝对值≤60°/s。获准输出后超出窗口会清零并要求重新授权；这两张步态图不显示该保护状态。</p>}
-          <button className="exo-button ghost" disabled={!connected || !hasAssistConfiguration || Boolean(operation)}
-            onClick={()=>void runOperation("读取助力状态",async()=>{await querySystem();await queryAssistConfig();})}>读取助力状态（不启动）</button>
-        </div>
-        <TelemetryScope samples={telemetrySamples} windowSeconds={scopeWindowSeconds} rateHz={telemetryStatus?.rateHz ?? telemetryRateHz}
+        <details className="exo-scope-settings" open={!!playback.data}><summary>记录回放</summary>
+          <RecordingPlaybackPanel playback={playback} onOpenRecords={openRecordingLibrary}/>
+        </details>
+        <div hidden={!!playback.data}>
+        <TelemetryScope phaseStreamStatus={phaseStreamStatus} phaseOrigin={phaseEstimatorControl?1:gaitStatus?.phaseOrigin ?? gaitOriginForFirmware(info?.firmware)} samples={telemetrySamples} windowSeconds={scopeWindowSeconds} rateHz={telemetryStatus?.rateHz ?? telemetryRateHz}
           channelMask={telemetryStatus?.streaming?telemetryStatus.channelMask:telemetryChannelMask} autoScale={scopeAutoScale}
           showLeft={scopeShowLeft} showRight={scopeShowRight} paused={telemetryDisplayPaused} reception={scopeReception}/>
+        </div>
+        </BodyScope>
       </section>
-          <p className="exo-operation-note">下方是最近一次关节与步态诊断快照；推流时备用轮询暂停，请在上方示波器查看实时变化。</p>
-          <section className="exo-joint-grid">
-        <JointCard title="LEFT 左髋" expected={leftCalibration ? `执行器 ${leftCalibration.actuator === 0 ? "A" : leftCalibration.actuator === 1 ? "B" : "未知"} / ${leftCalibration.directionName}` : "尚未读取出厂映射"} joint={leftJoint} />
-        <JointCard title="RIGHT 右髋" expected={rightCalibration ? `执行器 ${rightCalibration.actuator === 0 ? "A" : rightCalibration.actuator === 1 ? "B" : "未知"} / ${rightCalibration.directionName}` : "尚未读取出厂映射"} joint={rightJoint} />
-      </section>
-          <div className="exo-live-info"><span>角度 ° · 角速度 °/s · 力矩 N·m</span><label className="exo-confirm-row"><input type="checkbox" checked={autoPolling} disabled={!connected} onChange={(event) => setAutoPolling(event.target.checked)}/><span>自动更新关节状态</span></label></div>
-          <article className="exo-card exo-gait-card">
-          <div className="exo-card-heading">
-            <div>
-              <p className="exo-kicker">阶段 9 · 传感快照</p>
-              <h2>步态估计</h2>
-              <p className="exo-motion-note">此处为原HIP_EVENT_TBE髋角代理相位，不是AFO相位。新AFO数据请在运动栏目导入日志查看。</p>
-            </div>
-            <span className={`exo-state-chip ${
-              !hasGaitStatus
-                ? "muted"
-                : gaitFlags?.overallValid ? "good" : "warn"
-            }`}>
-              {!hasGaitStatus
-                ? info ? "固件未支持" : "等待连接"
-                : gaitStatus?.estimatorStateName ?? "等待快照"}
-            </span>
-          </div>
-
-          {!hasGaitStatus ? (
-            <p className="exo-capability-empty">
-              {info
-                ? "当前固件未声明 GAIT_STATUS capability，网页不会发送未知步态查询。"
-                : "连接后将根据设备 capability 自动发现并读取步态状态。"}
-            </p>
-          ) : (
-            <>
-              <div className="exo-phase-grid">
-                {([
-                  ["LEFT 左腿相位", gaitStatus?.leftPhasePercent],
-                  ["RIGHT 右腿相位", gaitStatus?.rightPhasePercent],
-                ] as const).map(([label, phase]) => (
-                  <div className="exo-phase" key={label}>
-                    <div>
-                      <span>{label}</span>
-                      <strong>{phase === null || phase === undefined
-                        ? "—"
-                        : `${phase.toFixed(2)}%`}</strong>
-                    </div>
-                    <progress
-                      aria-label={label}
-                      max={100}
-                      value={phase ?? 0}
-                    />
-                  </div>
-                ))}
-              </div>
-              <div className="exo-data-grid compact exo-stage9-data">
-                <div><span>估计器</span><b>{gaitStatus ? `${gaitStatus.estimatorName} / ID ${gaitStatus.estimatorId}` : "—"}</b></div>
-                <div><span>相位基准</span><b>{gaitStatus?.phaseOriginName ?? "—"}</b></div>
-                <div><span>步频</span><b>{gaitStatus?.cadenceSpm === null || gaitStatus?.cadenceSpm === undefined ? "—" : `${gaitStatus.cadenceSpm.toFixed(2)} step/min`}</b></div>
-                <div><span>置信度</span><b>{gaitStatus?.confidencePercent === null || gaitStatus?.confidencePercent === undefined ? "—" : `${gaitStatus.confidencePercent.toFixed(2)}%`}</b></div>
-                <div><span>估计年龄</span><b>{gaitStatus?.estimateAgeMs === null || gaitStatus?.estimateAgeMs === undefined ? "—" : `${gaitStatus.estimateAgeMs} ms`}</b></div>
-                <div><span>质量标志</span><b>{formatHexMask(gaitStatus?.qualityFlags)}</b></div>
-              </div>
-              <div className="exo-flags" aria-label="步态有效性">
-                <Flag ok={Boolean(gaitFlags?.overallValid)}>有效</Flag>
-                <Flag ok={gaitStatus?.estimatorStateName === "LOCKED"}>已锁定</Flag>
-                <Flag ok={Boolean(gaitFlags?.motionDetected)}>检测到行走</Flag>
-                <Flag ok={Boolean(gaitFlags?.leftPhaseValid)}>LEFT 相位</Flag>
-                <Flag ok={Boolean(gaitFlags?.rightPhaseValid)}>RIGHT 相位</Flag>
-                {gaitFlags?.leftPhaseWrap && <Flag ok>LEFT 本帧回绕</Flag>}
-                {gaitFlags?.rightPhaseWrap && <Flag ok>RIGHT 本帧回绕</Flag>}
-                {Boolean(gaitFlags?.unknown) && <Flag ok={false}>未知步态位</Flag>}
-              </div>
-              <div className="exo-quality-flags" aria-label="步态质量原因">
-                {!gaitStatus ? (
-                  <Flag ok={false}>等待质量快照</Flag>
-                ) : gaitStatus.qualityFlags === 0 ? (
-                  <Flag ok>无质量告警</Flag>
-                ) : (
-                  <>
-                    {gaitQuality?.leftInputInvalid && <Flag ok={false}>左输入无效</Flag>}
-                    {gaitQuality?.rightInputInvalid && <Flag ok={false}>右输入无效</Flag>}
-                    {gaitQuality?.lowMotion && <Flag ok={false}>运动幅值低</Flag>}
-                    {gaitQuality?.leftWaitingEvent && <Flag ok={false}>左侧等待事件</Flag>}
-                    {gaitQuality?.rightWaitingEvent && <Flag ok={false}>右侧等待事件</Flag>}
-                    {gaitQuality?.leftPeriodOutOfRange && <Flag ok={false}>左周期越界</Flag>}
-                    {gaitQuality?.rightPeriodOutOfRange && <Flag ok={false}>右周期越界</Flag>}
-                    {gaitQuality?.periodUnstable && <Flag ok={false}>周期不稳</Flag>}
-                    {gaitQuality?.pairSkewHigh && <Flag ok={false}>左右偏差大</Flag>}
-                    {gaitQuality?.timeOrSequenceRollback && <Flag ok={false}>时间或序号回退</Flag>}
-                    {gaitQuality?.coordinateReset && <Flag ok={false}>坐标复位</Flag>}
-                    {gaitQuality?.leftPhaseTimeout && <Flag ok={false}>左相位超时</Flag>}
-                    {gaitQuality?.rightPhaseTimeout && <Flag ok={false}>右相位超时</Flag>}
-                    {gaitQuality?.singleSideOnly && <Flag ok={false}>仅单侧有效</Flag>}
-                    {gaitQuality?.bilateralInconsistent && (
-                      <Flag ok={false}>左右周期/相位不一致</Flag>
-                    )}
-                    {Boolean(gaitQuality?.unknown) && <Flag ok={false}>未知质量位</Flag>}
-                  </>
-                )}
-              </div>
-              <p className="exo-operation-note">
-                相位来自髋关节周期代理事件，不等同于足跟着地或足尖离地；自动轮询约 4 Hz，仅用于验收显示。
-              </p>
-            </>
-          )}
-        </article>
         </section>
-        <section className="exo-panel" hidden={activePanel !== "records"}>
-          <WalkRecordingPanel recording={recording}
-            canStart={connected&&hasTelemetryStream&&telemetryCharacteristicReady&&!operation}
-            start={()=>void runOperation("开始行走记录",startWalkRecording)}/>
-        </section>
-        <GaitHistory hidden={activePanel !== "records"} connected={connected} info={info} system={system}
+        <GaitHistory onOpenLive={()=>{setActivePanel("live");window.scrollTo({top:0});}} recording={recording} onReplay={openSavedRecording} onReplaySnapshot={openSnapshotRecording} hidden={activePanel !== "records"} connected={connected} info={info} system={system}
           left={leftJoint} right={rightJoint} gait={gaitStatus} assist={assistConfig} reference={controlConfig?.selectedReference}
           controlMode={controlConfig?.selectedMode} humanWorn={humanWornMode}/>
         <section className="exo-panel" hidden={activePanel !== "records"} aria-label="原始数据导出">

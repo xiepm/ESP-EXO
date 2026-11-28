@@ -125,6 +125,31 @@ static uint32_t prepare_joint(
 			 : 0U;
 }
 
+/* Always runs at the acquisition rate, including IDLE/TRANSPARENT and with
+ * BLE stopped. No differentiation of the 10 Hz, quantized web samples.
+ * Separate histories ensure missing feedback on one leg cannot freeze the other. */
+static void update_position_velocity(exo_sensor_snapshot_builder_t *builder,
+                                    unsigned side, bool valid,
+                                    exo_sensor_joint_snapshot_t *joint) {
+    exo_assist_motion_t *motion = &builder->position_motion[side];
+    const bool have_previous = side == 0 ? builder->have_left_signature : builder->have_right_signature;
+    const exo_sensor_joint_snapshot_t *previous = side == 0 ? &builder->previous_left : &builder->previous_right;
+    joint->position_velocity_deg_s = 0;
+    joint->position_velocity_valid = false;
+    if (!valid || (have_previous &&
+        (coordinate_signature_changed(previous, joint) || source_rolled_back(previous, joint)))) {
+        exo_assist_motion_reset(motion);
+        builder->position_motion_ready[side] = false;
+    }
+    if (!valid) return;
+    exo_assist_motion_update(motion, joint->joint_sample.position_deg, joint->source_timestamp_us);
+    if (!motion->initialized) builder->position_motion_ready[side] = false;
+    if (motion->count > 1 && motion->source_us - motion->us[0] >= 15000)
+        builder->position_motion_ready[side] = true;
+    joint->position_velocity_deg_s = motion->velocity;
+    joint->position_velocity_valid = builder->position_motion_ready[side];
+}
+
 bool exo_sensor_snapshot_build(exo_sensor_snapshot_builder_t *builder,
 				   int64_t captured_us,
 				   const exo_sensor_joint_snapshot_t *left,
@@ -159,6 +184,11 @@ bool exo_sensor_snapshot_build(exo_sensor_snapshot_builder_t *builder,
 	output->valid_sensor_mask |= prepare_joint(
 		&builder->config, captured_us, right, false, &output->right,
 		&output->quality_flags);
+
+    update_position_velocity(builder, 0, !captured_time_invalid &&
+        (output->valid_sensor_mask & EXO_SENSOR_LEFT_HIP_KINEMATICS) != 0, &output->left);
+    update_position_velocity(builder, 1, !captured_time_invalid &&
+        (output->valid_sensor_mask & EXO_SENSOR_RIGHT_HIP_KINEMATICS) != 0, &output->right);
 
 	bool coordinate_reset = false;
 	bool source_rollback_detected = false;

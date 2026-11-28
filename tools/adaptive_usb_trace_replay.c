@@ -40,6 +40,12 @@ int main(int argc,char **argv) {
     ASSERT_TRUE(row.dt_us==10000&&row.previous_execution_us==123,"actual timing fields");
     ASSERT_TRUE(row.leg[0].category==EXO_AFO_COUNT_HARD&&row.leg[0].final_nm==0,"hard latch classified");
     ASSERT_TRUE(row.leg[1].source_count==600&&row.leg[1].source_us==6000000,"source identity");
+    exo_assist_chain_t chain,repeat;
+    ASSERT_TRUE(exo_adaptive_runtime_chain(&chain)&&exo_adaptive_runtime_chain(&repeat),"chain published");
+    ASSERT_TRUE(memcmp(&chain,&repeat,sizeof(chain))==0,"chain read does not mutate control");
+    ASSERT_TRUE(chain.tick.input.sequence==600 && chain.tick.input.timestamp_us==6000000,"chain same tick identity");
+    ASSERT_TRUE(chain.tick.command_torque_nm[1]==row.leg[1].final_nm,"chain final command matches trace");
+    ASSERT_TRUE(chain.suggestion_nm[1]==row.leg[1].suggestion_nm,"post-level suggestion is same tick");
     char line[1024],tiny[1];
     ASSERT_TRUE(exo_afo_trace_format(tiny,sizeof(tiny),&row,0,false)==-1,"truncation is not a valid row");
     ASSERT_TRUE(exo_afo_trace_format(line,sizeof(line),&row,2,false)==-1,"invalid side rejected");
@@ -69,6 +75,7 @@ int main(int argc,char **argv) {
     ASSERT_TRUE(exo_adaptive_runtime_init()==ESP_OK,"new boot");
     exo_adaptive_runtime_trace_bounds(&oldest,&latest);
     ASSERT_TRUE(oldest==0&&latest==0&&!exo_adaptive_runtime_trace_first(0,&again),"boot resets diagnostic storage");
+    ASSERT_TRUE(!exo_adaptive_runtime_chain(&chain),"boot cannot expose previous chain snapshot");
     puts("PASS USB trace: bounded cursor ring, immutable reads, sticky first fault + previous source, timing, categories, wire limits, STOP retention, boot reset");
     return 0;
 }

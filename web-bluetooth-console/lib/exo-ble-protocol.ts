@@ -1,3 +1,10 @@
+import {parsePrioritySummary,type PrioritySummaryPacket} from "./exo-priority-summary.ts";
+import {parseAfoAux,type AfoAuxPacket} from "./exo-afo-auxiliary.ts";
+import {parsePhaseDynamics,type PhaseDynamicsPacket} from "./exo-phase-dynamics.ts";
+import {parsePhaseCore,type PhaseCorePacket} from "./exo-phase-core.ts";
+import {parsePhaseTrace,type PhaseTracePacket} from "./exo-phase-trace.ts";
+import {parseControlHealth,type ControlHealthPacket} from "./exo-control-health.ts";
+import {parseAssistDiagnostic, type AssistDiagnosticPacket} from "./exo-assist-diagnostic.ts";
 export const EXO_BLE = Object.freeze({
   DEVICE_NAME: "ESP-EXO",
   SERVICE_UUID: "f7a10001-6b5a-4d92-9e7c-3a1c8b640001",
@@ -17,7 +24,7 @@ export const EXO_BLE = Object.freeze({
   JOINT_FLAGS_MASK: 0x3f,
   CONTROL_CONFIG_FLAGS_MASK: 0x03,
   GAIT_FLAGS_MASK: 0x3f,
-  GAIT_QUALITY_FLAGS_MASK: 0x7fff,
+  GAIT_QUALITY_FLAGS_MASK: 0xffff,
   ASSIST_FLAGS_MASK: 0x7f,
   ASSIST_EXECUTION_PACKED_RESERVED_MASK: 0xcc,
   SENSOR_MASK: 0x00ff,
@@ -76,6 +83,12 @@ export const Opcode = Object.freeze({
   GET_BOARD_SENSOR: 0x27,
   GET_DIRECTION_PREVIEW: 0x28,
   GET_AFO_STATUS: 0x29,
+  GET_ASSIST_CHAIN: 0x2a,
+  GET_MOTION_OBSERVATION: 0x2b,
+  GET_GAUSSIAN: 0x2d,
+  STAGE_GAUSSIAN: 0x2e,
+  COMMIT_GAUSSIAN: 0x2f,
+  GET_PHASE_STREAM: 0x2c,
   RESTORE_FEEDBACK: 0x1c,
   GET_SAVED_ZERO: 0x1e,
   SAVED_ZERO_ACTION: 0x1f,
@@ -189,6 +202,8 @@ export const TelemetryChannel = Object.freeze({
   ASSIST_SUGGESTION: 0x0010,
   GAIT_CONFIDENCE: 0x0020,
   APPLIED_TORQUE: 0x0040,
+  PHASE_TIME: 0x0080, /* virtual channel; wire packet type 6 */
+  PHASE_GEOMETRY: 0x0100, /* virtual channel; wire packet type 7 */
 });
 
 export const TelemetryFlag = Object.freeze({
@@ -204,6 +219,7 @@ export const TelemetryFlag = Object.freeze({
 export const GaitEstimator = Object.freeze({
   NONE: 0x00,
   HIP_EVENT_TBE: 0x01,
+  EVENT_GEOMETRY: 0x05,
 });
 
 export const GaitEstimatorState = Object.freeze({
@@ -218,6 +234,7 @@ export const GaitPhaseOrigin = Object.freeze({
   UNKNOWN: 0x00,
   HIP_FLEXION_PEAK: 0x01,
   HIP_EXTENSION_PEAK: 0x02,
+  INITIAL_CONTACT_ESTIMATE: 0x03,
 });
 
 export const AssistMode = Object.freeze({
@@ -260,10 +277,13 @@ export const AssistUnavailableReason = Object.freeze({
 });
 
 export type ResponseKind =
+  | "gaussian"
+  | "motionObservation"
   | "canStatus"
   | "boardSensor"
   | "directionPreview"
   | "afoStatus"
+  | "assistChain"
   | "calibrationStatus"
   | "savedZeroStatus"
   | "ack"
@@ -384,6 +404,7 @@ export const referenceSourceNames: Readonly<Record<number, string>> = Object.fre
 export const gaitEstimatorNames: Readonly<Record<number, string>> = Object.freeze({
   [GaitEstimator.NONE]: "NONE",
   [GaitEstimator.HIP_EVENT_TBE]: "HIP_EVENT_TBE",
+  [GaitEstimator.EVENT_GEOMETRY]: "EVENT_GEOMETRY",
 });
 
 export const gaitEstimatorStateNames: Readonly<Record<number, string>> = Object.freeze({
@@ -396,6 +417,7 @@ export const gaitEstimatorStateNames: Readonly<Record<number, string>> = Object.
 
 export const gaitPhaseOriginNames: Readonly<Record<number, string>> = Object.freeze({
   [GaitPhaseOrigin.UNKNOWN]: "UNKNOWN",
+  [GaitPhaseOrigin.INITIAL_CONTACT_ESTIMATE]: "INITIAL_CONTACT_ESTIMATE",
   [GaitPhaseOrigin.HIP_FLEXION_PEAK]: "HIP_FLEXION_PEAK",
   [GaitPhaseOrigin.HIP_EXTENSION_PEAK]: "HIP_EXTENSION_PEAK",
 });
@@ -521,6 +543,7 @@ export interface DecodedGaitQualityFlags {
   rightPhaseTimeout: boolean;
   singleSideOnly: boolean;
   bilateralInconsistent: boolean;
+  contactInferred: boolean;
 }
 
 export interface DecodedAssistFlags {
@@ -764,6 +787,11 @@ export interface TelemetryStatusResponse extends CommonResponse {
 }
 
 export type TelemetryStartValues = {
+  batchNotifications?: boolean;
+  assistDiagnostics?: boolean;
+  observationPhases?: boolean;
+  phaseTrace?: boolean;
+  auxiliaryAfo?: boolean;
   rateHz: 5 | 10 | 20;
   channelMask: number;
 };
@@ -780,6 +808,10 @@ export type UnknownTelemetryPacket = TelemetryCommonPacket & {
 
 export type TelemetrySamplePacket = TelemetryCommonPacket & {
   kind: "sample";
+  phaseTraceExpected?:boolean;
+  afoAuxExpected?:boolean;
+  healthExpected?:boolean;
+  diagnosticExpected?: boolean;
   channel: number;
   channelName: string;
   flags: number;
@@ -804,7 +836,7 @@ export type TelemetrySamplePacket = TelemetryCommonPacket & {
   unit: "deg" | "deg/s" | "N·m" | "%" | "raw";
 };
 
-export type ExoTelemetryPacket = TelemetrySamplePacket | UnknownTelemetryPacket;
+export type ExoTelemetryPacket = TelemetrySamplePacket | UnknownTelemetryPacket | AssistDiagnosticPacket | ControlHealthPacket | PhaseTracePacket | PhaseCorePacket | PhaseDynamicsPacket | AfoAuxPacket | PrioritySummaryPacket;
 
 /** 网页表单使用人体关节单位；编码器会显式量化成 v1 定点线码。 */
 export type JointCommandValues = {
@@ -837,7 +869,7 @@ export type AdaptiveBenchIdentity = {
 };
 export function supportsAdaptiveBenchActive(identity?: AdaptiveBenchIdentity): boolean {
   // Regular firmware can select AFO directly from another saved strategy.
-  if(supportsAdaptiveAssistMode(identity))return identity!.strategyId!==AssistStrategy.ADAPTIVE_GAUSSIAN || identity!.strategyVersion===(identity!.firmware[2]>=22?12:identity!.firmware[2]>=21?11:identity!.firmware[2]>=20?10:identity!.firmware[2]>=19?9:identity!.firmware[2]>=17?8:identity!.firmware[2]>=8?7:6);
+  if(supportsAdaptiveAssistMode(identity))return identity!.strategyId!==AssistStrategy.ADAPTIVE_GAUSSIAN || identity!.strategyVersion===(identity!.firmware[2]>=30?16:identity!.firmware[2]>=28?15:identity!.firmware[2]>=25?14:identity!.firmware[2]>=24?13:identity!.firmware[2]>=22?12:identity!.firmware[2]>=21?11:identity!.firmware[2]>=20?10:identity!.firmware[2]>=19?9:identity!.firmware[2]>=17?8:identity!.firmware[2]>=8?7:6);
   if(!identity || (identity.capabilities & Capability.ASSIST_CONFIGURATION)===0 ||
       identity.strategyId!==AssistStrategy.ADAPTIVE_GAUSSIAN)return false;
   const version=identity.firmware.join(".");
@@ -856,7 +888,7 @@ export function adaptiveNominalMaximumNm(identity?: AdaptiveBenchIdentity): numb
 }
 
 export function supportsAdaptiveAssistMode(identity?: Pick<AdaptiveBenchIdentity, "firmware" | "capabilities">): boolean {
-  return identity !== undefined && ["0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(identity.firmware.join(".")) &&
+  return identity !== undefined && ["0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(identity.firmware.join(".")) &&
     (identity.capabilities & Capability.ASSIST_CONFIGURATION)!==0;
 }
 
@@ -874,6 +906,12 @@ export type CanStatusResponse = CommonResponse & {
   motorFlags: readonly [number, number];
 };
 
+export type MotionObservationResponse = CommonResponse & {
+  kind:"motionObservation"; page:number; token:number; words:readonly number[];
+};
+export type AssistChainResponse = CommonResponse & {
+  kind:"assistChain"; side:number; page:number; token:number; words:readonly number[];
+};
 export type AfoStatusResponse = CommonResponse & {
   kind:"afoStatus"; side:number; faults:number; firstFaults:number; lockReasons:number;
   locked:boolean; rearmRequired:boolean; firstPresent:boolean; firstTimestampMs:number;
@@ -890,7 +928,7 @@ export type DirectionPreviewResponse = CommonResponse & {
   remainingMs: number; feedbackAgeMs: number;
 };
 export function supportsDirectionPreview(identity?: {firmware: readonly number[]} | null): boolean {
-  return !!identity && ["0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(identity.firmware.join("."));
+  return !!identity && ["0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(identity.firmware.join("."));
 }
 export type BoardSensorResponse = CommonResponse & {
   kind: "boardSensor";
@@ -904,12 +942,16 @@ export type BoardSensorResponse = CommonResponse & {
 };
 
 export function supportsBoardSensors(identity?: {firmware: readonly number[]} | null): boolean {
-  return !!identity && ["0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(identity.firmware.join("."));
+  return !!identity && ["0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(identity.firmware.join("."));
 }
 
+export interface GaussianResponse extends CommonResponse {kind:"gaussian"; page:number; flags:number; generation:number; values:number[];}
 export type ExoBleResponse =
+  | GaussianResponse
   | DirectionPreviewResponse
   | AfoStatusResponse
+  | AssistChainResponse
+  | MotionObservationResponse
   | BoardSensorResponse
   | SavedZeroStatusResponse
   | CanStatusResponse
@@ -932,6 +974,8 @@ export type ExoBleResponse =
 const responseOpcodes = Object.freeze({
   DIRECTION_PREVIEW: Opcode.GET_DIRECTION_PREVIEW | EXO_BLE.RESPONSE_BIT,
   AFO_STATUS: Opcode.GET_AFO_STATUS | EXO_BLE.RESPONSE_BIT,
+  MOTION_OBSERVATION: Opcode.GET_MOTION_OBSERVATION | EXO_BLE.RESPONSE_BIT,
+  ASSIST_CHAIN: Opcode.GET_ASSIST_CHAIN | EXO_BLE.RESPONSE_BIT,
   CAN_STATUS: Opcode.GET_CAN_STATUS | EXO_BLE.RESPONSE_BIT,
   BOARD_SENSOR: Opcode.GET_BOARD_SENSOR | EXO_BLE.RESPONSE_BIT,
   INFO: Opcode.GET_INFO | EXO_BLE.RESPONSE_BIT,
@@ -952,8 +996,12 @@ const responseOpcodes = Object.freeze({
 });
 
 const requestPayloadLengths: Readonly<Record<number, number>> = Object.freeze({
+  [Opcode.GET_GAUSSIAN]:1,[Opcode.STAGE_GAUSSIAN]:16,[Opcode.COMMIT_GAUSSIAN]:2,
   [Opcode.GET_DIRECTION_PREVIEW]: 1,
   [Opcode.GET_AFO_STATUS]: 1,
+  [Opcode.GET_ASSIST_CHAIN]: 4,
+  [Opcode.GET_MOTION_OBSERVATION]: 4,
+  [Opcode.GET_PHASE_STREAM]: 0,
   [Opcode.GET_CAN_STATUS]: 0,
   [Opcode.GET_BOARD_SENSOR]: 1,
   [Opcode.RESTORE_FEEDBACK]: 0,
@@ -1131,6 +1179,7 @@ export function decodeGaitQualityFlags(raw: number): DecodedGaitQualityFlags {
     rightPhaseTimeout: (raw & (1 << 12)) !== 0,
     singleSideOnly: (raw & (1 << 13)) !== 0,
     bilateralInconsistent: (raw & (1 << 14)) !== 0,
+    contactInferred: (raw & (1 << 15)) !== 0,
   };
 }
 
@@ -1448,10 +1497,14 @@ export function encodeTelemetryStartPayload(
     fail("INVALID_ARGUMENT", "telemetry channel mask contains unsupported bits");
   }
 
+  if(values.auxiliaryAfo&&!values.phaseTrace)fail("INVALID_ARGUMENT","auxiliary AFO requires trace");
+  if(values.phaseTrace&&(!values.observationPhases||values.assistDiagnostics||values.rateHz>10))fail("INVALID_ARGUMENT","trace requires observations at 5/10 Hz without separate diagnostics");
+  if(values.observationPhases&&!(values.channelMask&TelemetryChannel.GAIT_PHASE))fail("INVALID_ARGUMENT","phase stream requires gait phase channel");
+  if(values.assistDiagnostics&&values.rateHz>10)fail("INVALID_ARGUMENT","助力诊断支持5或10Hz遥测");
   const payload = new Uint8Array(3);
   const view = new DataView(payload.buffer);
   view.setUint8(0, values.rateHz);
-  view.setUint16(1, values.channelMask, true);
+  view.setUint16(1, values.channelMask | (values.batchNotifications ? 0x8000 : 0) | (values.assistDiagnostics ? 0x4000 : 0) | (values.observationPhases ? 0x2000 : 0) | (values.phaseTrace ? 0x1000 : 0) | (values.auxiliaryAfo ? 0x0800 : 0), true);
   return payload;
 }
 
@@ -1554,7 +1607,7 @@ function validatePulseTiming(t: PulseTimingValues): void {
 }
 /** bit13原义是至少支持5 N·m，新范围必须核对已知固件版本。 */
 export function hasExtendedPulseLimits(capabilities: number, firmware: readonly number[] = []): boolean {
-  return ["0.10.12", "0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(firmware.join(".")) &&
+  return ["0.10.12", "0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(firmware.join(".")) &&
     (capabilities & (Capability.ANGLE_ASSIST_5NM | Capability.SWING_EVENT_PULSE)) ===
       (Capability.ANGLE_ASSIST_5NM | Capability.SWING_EVENT_PULSE);
 }
@@ -1569,7 +1622,7 @@ export function assertPulseTimingCapability(t: PulseTimingValues, capabilities: 
 export function pulseRiseLimitNmPerSecond(capabilities: number, firmware: readonly number[] = []): number | null {
   if ((capabilities & Capability.SWING_EVENT_PULSE) === 0) return null;
   const version=firmware.join(".");
-  if (["0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(version)) return 20;
+  if (["0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(version)) return 20;
   return ["0.10.10", "0.10.11", "0.10.12"].includes(version) ? 10 : null;
 }
 export function encodePulseTimingPayload(t: PulseTimingValues): Uint8Array<ArrayBuffer> {
@@ -1625,6 +1678,12 @@ export function encodeRequest(
       payloadBytes[0] !== Side.LEFT && payloadBytes[0] !== Side.RIGHT) {
     fail("INVALID_PAYLOAD", `invalid side value ${payloadBytes[0]}`);
   }
+  if (opcode === Opcode.GET_MOTION_OBSERVATION && (payloadBytes[0]!==1 || payloadBytes[1]>14 ||
+      (payloadBytes[1]===0)!==(payloadBytes[2]===0 && payloadBytes[3]===0)))
+    fail("INVALID_PAYLOAD","invalid observation schema/page/token");
+  if (opcode === Opcode.GET_ASSIST_CHAIN && (payloadBytes[0]>1 || payloadBytes[1]>4 ||
+      (payloadBytes[1]===0)!==(payloadBytes[2]===0 && payloadBytes[3]===0)))
+    fail("INVALID_PAYLOAD","invalid chain side/page/token");
   if (opcode === Opcode.GET_BOARD_SENSOR && payloadBytes[0] > 3)
     fail("INVALID_PAYLOAD", "board sensor page must be 0..3");
   if ((opcode === Opcode.GET_DIRECTION_PREVIEW || opcode === Opcode.GET_AFO_STATUS) && payloadBytes[0] > 1)
@@ -1692,8 +1751,8 @@ export function encodeRequest(
       payloadBytes.byteLength,
     ).getUint16(1, true);
     if ((rateHz !== 5 && rateHz !== 10 && rateHz !== 20) ||
-        channelMask === 0 ||
-        (channelMask & ~EXO_BLE.TELEMETRY_CHANNEL_MASK) !== 0) {
+        (channelMask & EXO_BLE.TELEMETRY_CHANNEL_MASK) === 0 ||
+        ((channelMask&0x0800)!==0&&!(channelMask&0x1000)) || (channelMask & ~(EXO_BLE.TELEMETRY_CHANNEL_MASK | 0xF800)) !== 0 || ((channelMask&0x4000)!==0&&rateHz>10) || ((channelMask&0x2000)!==0&&!(channelMask&8)) || ((channelMask&0x1000)!==0&&(!(channelMask&0x2000)||(channelMask&0x4000)!==0||rateHz>10))) {
       fail("INVALID_PAYLOAD", "invalid telemetry rate or channel mask");
     }
   }
@@ -2107,7 +2166,7 @@ export function assertAssistTorqueLimitCapability(response: AssistTorqueLimitRes
 export function assistTorqueMaximumNm(strategyId: number, capabilities: number,
   reportedMaximumNm: number | null, firmware: readonly number[] = []): number {
   if(strategyId===AssistStrategy.ADAPTIVE_GAUSSIAN && supportsAdaptiveAssistMode({firmware,capabilities}))
-    return Math.min(["0.11.17","0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23"].includes(firmware.join("."))?15:5,reportedMaximumNm ?? .5);
+    return Math.min(["0.11.17","0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(firmware.join("."))?15:5,reportedMaximumNm ?? .5);
   const declared = strategyId === AssistStrategy.ANGLE_THRESHOLD &&
     (capabilities & Capability.ANGLE_ASSIST_5NM) !== 0
     ? (hasExtendedPulseLimits(capabilities, firmware) ? EXO_BLE.ANGLE_ASSIST_TORQUE_HARD_MAX_MNM
@@ -2246,12 +2305,26 @@ export const telemetryChannelNames: Readonly<Record<number, string>> = Object.fr
   [TelemetryChannel.ASSIST_SUGGESTION]: "ASSIST_SUGGESTION",
   [TelemetryChannel.GAIT_CONFIDENCE]: "GAIT_CONFIDENCE",
   [TelemetryChannel.APPLIED_TORQUE]: "APPLIED_TORQUE",
+  [TelemetryChannel.PHASE_TIME]: "PHASE_TIME",
+  [TelemetryChannel.PHASE_GEOMETRY]: "PHASE_GEOMETRY",
 });
 
 /**
  * 解析独立 Telemetry characteristic 的固定20字节 Notify。
  * 注意它没有命令协议的4字节帧头，也不参与 request_id 事务关联。
  */
+/** 0.11.29 opt-in packs up to seven complete v1 frames in one ATT value.
+ * Validate the whole value before publishing any samples. MTU23 stays single-frame. */
+export function parseTelemetryNotification(source: BufferSource): ExoTelemetryPacket[] {
+  const raw = copyBufferSource(source, "telemetry notification");
+  if (raw.length < 20 || raw.length > 140 || raw.length % 20 !== 0)
+    fail("INVALID_FRAME_LENGTH", "telemetry notification must contain 1–7 complete 20-byte frames");
+  const packets: ExoTelemetryPacket[] = [];
+  for (let offset=0;offset<raw.length;offset+=20)
+    packets.push(parseTelemetryPacket(raw.slice(offset,offset+20)));
+  return packets;
+}
+
 export function parseTelemetryPacket(source: BufferSource): ExoTelemetryPacket {
   const raw = copyBufferSource(source, "telemetry packet");
   if (raw.length !== EXO_BLE.TELEMETRY_PACKET_SIZE) {
@@ -2263,15 +2336,23 @@ export function parseTelemetryPacket(source: BufferSource): ExoTelemetryPacket {
 
   const schemaVersion = raw[0];
   const packetType = raw[1];
+  if(schemaVersion===1 && (packetType===14||packetType===15))return parsePrioritySummary(raw);
+  if(schemaVersion===1 && packetType===12)return parseAfoAux(raw);
+  if(schemaVersion===1 && packetType===11)return parsePhaseDynamics(raw);
+  if(schemaVersion===1 && packetType===10)return parsePhaseCore(raw);
+  if(schemaVersion===1 && packetType===8)return parsePhaseTrace(raw);
+  if(schemaVersion===1 && packetType===4)return parseControlHealth(raw);
+  if(schemaVersion===1 && packetType===2)return parseAssistDiagnostic(raw);
   if (schemaVersion !== EXO_BLE.TELEMETRY_SCHEMA_VERSION ||
-      packetType !== TelemetryPacketType.SAMPLE) {
+      (packetType !== TelemetryPacketType.SAMPLE && packetType !== 3 && packetType !== 5 && packetType !== 6 && packetType !== 7 && packetType !== 9 && packetType !== 13)) {
     return { kind: "unknown", schemaVersion, packetType, raw };
   }
 
-  const channel = raw[2];
+  if((packetType===6||packetType===7)&&raw[2]!==TelemetryChannel.GAIT_PHASE)fail("INVALID_FIELD","invalid phase stream channel");
+  const channel = packetType===6?TelemetryChannel.PHASE_TIME:packetType===7?TelemetryChannel.PHASE_GEOMETRY:raw[2];
   const flags = raw[3];
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
-  const unsignedChannel = channel === TelemetryChannel.GAIT_PHASE ||
+  const unsignedChannel = channel === TelemetryChannel.PHASE_TIME || channel === TelemetryChannel.PHASE_GEOMETRY || channel === TelemetryChannel.GAIT_PHASE ||
     channel === TelemetryChannel.GAIT_CONFIDENCE;
   const leftRaw = unsignedChannel ? view.getUint16(16, true) : view.getInt16(16, true);
   const rightRaw = unsignedChannel ? view.getUint16(18, true) : view.getInt16(18, true);
@@ -2281,6 +2362,7 @@ export function parseTelemetryPacket(source: BufferSource): ExoTelemetryPacket {
   const leftValid = leftFlagValid && leftRaw !== wireInvalid;
   const rightValid = rightFlagValid && rightRaw !== wireInvalid;
 
+  if((packetType===6||packetType===7)&&((leftRaw>9999&&leftRaw!==65535)||(rightRaw>9999&&rightRaw!==65535)))fail("INVALID_FIELD","invalid observed phase value");
   let unit: TelemetrySamplePacket["unit"] = "raw";
   let convert = (value: number): number => value;
   switch (channel) {
@@ -2298,6 +2380,8 @@ export function parseTelemetryPacket(source: BufferSource): ExoTelemetryPacket {
       unit = "N·m";
       convert = (value) => value / 1000;
       break;
+    case TelemetryChannel.PHASE_TIME:
+    case TelemetryChannel.PHASE_GEOMETRY:
     case TelemetryChannel.GAIT_PHASE:
     case TelemetryChannel.GAIT_CONFIDENCE:
       unit = "%";
@@ -2307,6 +2391,10 @@ export function parseTelemetryPacket(source: BufferSource): ExoTelemetryPacket {
 
   return {
     kind: "sample",
+    ...((packetType===3||packetType===5)?{diagnosticExpected:true}:{}),
+    ...(packetType===5?{healthExpected:true}:{}),
+    ...([9,13].includes(packetType)?{phaseTraceExpected:true}:{}),
+    ...(packetType===13?{afoAuxExpected:true}:{}),
     schemaVersion,
     packetType,
     raw,
@@ -2385,6 +2473,42 @@ export function parseResponse(source: BufferSource): ExoBleResponse {
   }
 
   switch (header.opcode) {
+    case (Opcode.GET_GAUSSIAN | 0x80): {
+      if(header.payloadLength!==16)fail("INVALID_FRAME_LENGTH","Gaussian payload must be 16 bytes");
+      const page=header.view.getUint8(4),flags=header.view.getUint8(5),generation=header.view.getUint16(18,true);
+      const values=Array.from({length:6},(_,i)=>header.view.getUint16(6+2*i,true));
+      if(page>3||flags>7||((flags&4)!==0&&(!generation||values[0]>15000||values[1]>15000||values[2]>10000||values[3]>10000||values[4]<200||values[4]>3000||values[5]<200||values[5]>3000)))
+        fail("INVALID_FIELD","invalid Gaussian shape");
+      return {...commonResponse(header,"gaussian"),kind:"gaussian",page,flags,generation,values};
+    }
+    case responseOpcodes.MOTION_OBSERVATION: {
+      if(header.payloadLength!==16)fail("INVALID_FRAME_LENGTH","observation payload must be 16 bytes");
+      const schema=header.view.getUint8(4),page=header.view.getUint8(5),token=header.view.getUint16(6,true);
+      if(schema!==1||page>14||token===0)fail("INVALID_FIELD","invalid observation header");
+      const words=Array.from({length:6},(_,i)=>header.view.getUint16(8+2*i,true));
+      const unit=(v:number)=>v<=10000||v===65535;
+      if(page===0 && (![1,2].includes(words[0])||words[1]>2))fail("INVALID_FIELD","invalid observation status");
+      const part=(page-1)%7;
+      if(page>0 && part<2 && (!unit(words[0])||!unit(words[1])||words[4]>3||
+        Boolean(words[4]&1)!==(words[0]!==65535)||(part===0&&!unit(words[5]))))
+        fail("INVALID_FIELD","invalid observation phase");
+      if(page>0 && part===2 && (words[0]>1||words[5]!==0))fail("INVALID_FIELD","invalid observation flags");
+      if(page>0 && part===3 && (words[0]>127||(words[0]&3)>2||words[5]>7))fail("INVALID_FIELD","invalid observation event");
+      if(page>0 && part===5 && (words[0]>7||!words.slice(1,4).every(unit)))fail("INVALID_FIELD","invalid observation quality");
+      return {...commonResponse(header,"motionObservation"),kind:"motionObservation",page,token,words};
+    }
+    case responseOpcodes.ASSIST_CHAIN: {
+      if(header.payloadLength!==16)fail("INVALID_FRAME_LENGTH","chain payload must be 16 bytes");
+      const side=header.view.getUint8(4),page=header.view.getUint8(5),token=header.view.getUint16(6,true);
+      if(side>1||page>4||token===0)fail("INVALID_FIELD","invalid chain header");
+      const words=Array.from({length:6},(_,i)=>header.view.getUint16(8+2*i,true));
+      if(page===0 && ((words[3]&~1023)!==0||words[4]>4||(words[5]>10&&words[5]!==255)))
+        fail("INVALID_FIELD","invalid chain state");
+      if((page===1&&words.slice(0,4).some(v=>v>10000&&v!==65535)) ||
+         (page===2&&words.slice(0,4).some(v=>v>10000)))fail("INVALID_FIELD","invalid chain quality/gain");
+      if(page===3&&((words[4]&~127)!==0||(words[5]&~511)!==0))fail("INVALID_FIELD","invalid chain faults");
+      return {...commonResponse(header,"assistChain"),kind:"assistChain",side,page,token,words};
+    }
     case responseOpcodes.AFO_STATUS: {
       if(header.payloadLength!==16)fail("INVALID_FRAME_LENGTH","AFO_STATUS payload must be16 bytes");
       const v=header.view,side=v.getUint8(4),faults=v.getUint8(5),firstFaults=v.getUint8(6),flags=v.getUint8(7);

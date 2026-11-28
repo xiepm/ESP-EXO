@@ -20,7 +20,7 @@ static bool mode_begin(exo_assist_execution_state_t state, uint16_t maximum,
     exo_assist_run_contract_t preview;
     ASSERT_TRUE(exo_assist_preview_run_contract(&preview)==ESP_OK&&exo_controller_validate_run_contract(&preview)==ESP_OK,"ordinary preflight");
     ASSERT_TRUE(exo_assist_arm()==ESP_OK,"ordinary START without prepare");
-    ASSERT_TRUE(exo_assist_get_snapshot(&current_assist)&&current_assist.strategy_version==12,"regular mode identity");
+    ASSERT_TRUE(exo_assist_get_snapshot(&current_assist)&&current_assist.strategy_version==16,"regular mode identity");
     if(state!=EXO_ASSIST_EXEC_DISABLED) {
         ASSERT_TRUE(exo_adaptive_runtime_config(&parameters,NULL)&&parameters.overall_strength==1&&
             parameters.leg[0].flex_amplitude_nm==(float)maximum/1000.0f&&
@@ -45,8 +45,19 @@ static bool mode_tick(unsigned n,unsigned fault) {
     if(fault==4)sensor.left.age_us=sensor.right.age_us=50001;
     if(fault==5)sensor.reset_epoch=2;
     if(fault==7)sensor.left.source_feedback_count=sensor.right.source_feedback_count=1;
-    if(fault==8)sensor.left.joint_sample.velocity_deg_s=sensor.right.joint_sample.velocity_deg_s=401;
+    if(fault==8)sensor.left.joint_sample.velocity_deg_s=sensor.right.joint_sample.velocity_deg_s=601;
     if(fault==9)sensor.left.joint_sample.position_deg=sensor.right.joint_sample.position_deg=91;
+    if(fault==11){sensor.left.joint_sample.position_deg+=6.55f;sensor.left.joint_sample.velocity_deg_s=0;}
+    if(fault==12){
+        /* Repeat one real left sample for three ticks; age reaches 22.035ms. */
+        float held_t=1498*.01f;uint64_t held_us=10000ULL+1498ULL*10000ULL-2035;
+        sensor.left=make_joint(10+20*cosf(2*PI_F*.7f*held_t),
+            -40*PI_F*.7f*sinf(2*PI_F*.7f*held_t),held_us,1499);
+        sensor.left.age_us=(uint32_t)((uint64_t)us-held_us);
+        sensor.right.source_timestamp_us-=600;sensor.right.age_us=600;
+        sensor.pair_skew_us=sensor.left.age_us-600;
+        if(sensor.pair_skew_us>20000)sensor.quality_flags|=EXO_SENSOR_QUALITY_PAIR_SKEW_HIGH;
+    }
     mock_clock=us;
     ASSERT_TRUE(exo_assist_get_snapshot(&current_assist),"contract snapshot");
     exo_adaptive_runtime_update(&sensor,exo_adaptive_runtime_permit(&current_assist,true),3,fault==6);
@@ -124,7 +135,7 @@ static bool regular_mode(void) {
     ASSERT_TRUE(mode_begin(EXO_ASSIST_EXEC_ACTIVE,0,100,100),"zero maximum");
     for(unsigned n=0;n<3000;n++)ASSERT_TRUE(mode_tick(n,false)&&zero_pair(),"zero maximum stays zero");
     for(unsigned fault=1;fault<=10;fault++) {
-        if(fault==8)continue; /* valid operating-speed excursion tested separately */
+        if(fault==8||fault==9)continue; /* operating ranges pause; removed jump gate no longer escalates angle excursions */
         ASSERT_TRUE(mode_begin(EXO_ASSIST_EXEC_ACTIVE,500,100,100),"fault case entry");
         unsigned before=0;
         for(unsigned n=0;n<1500;n++) {
@@ -238,7 +249,7 @@ static bool source_spacing(unsigned interval_us,bool outside_window) {
         s.left=make_joint(10+20*cosf(2*PI_F*t),-40*PI_F*sinf(2*PI_F*t),source,source_count);
         s.right=make_joint(10+20*cosf(2*PI_F*t+PI_F),-40*PI_F*sinf(2*PI_F*t+PI_F),source,source_count);
         if(outside_window&&n==1500+(interval_us+9999)/10000)
-            s.left.joint_sample.velocity_deg_s=401;
+            s.left.joint_sample.velocity_deg_s=601;
         s.left.age_us=s.right.age_us=(uint32_t)(now-(int64_t)source);
         mock_clock=now;
         exo_adaptive_runtime_update(&s,current_assist.activation_epoch,3,false);
@@ -253,7 +264,10 @@ static bool source_spacing(unsigned interval_us,bool outside_window) {
             else resumed+=!zero_pair();
         }
     }
-    if(interval_us<=50000)ASSERT_TRUE(resumed>1000,"valid source spacing resumes paired torque");
+    printf("METRIC source spacing %u resumed=%u\n",interval_us,resumed);
+    /* IC-timed pulses occupy a smaller direction-consistent window than the
+     * historical half-cycle-centered profile; require sustained recovery. */
+    if(interval_us<=50000)ASSERT_TRUE(resumed>500,"valid source spacing resumes paired torque");
     if(interval_us>50000) {
         exo_adaptive_hard_fault_t first;
         ASSERT_TRUE(exo_adaptive_runtime_first_fault(0,&first)&&first.source_interval_us==interval_us,
@@ -261,10 +275,10 @@ static bool source_spacing(unsigned interval_us,bool outside_window) {
     }
     printf("PASS source spacing %u us outside=%u resumed=%u\n",interval_us,outside_window,resumed);return true;
 }
-static bool speed_window_resume(void) {
+static bool operating_window_resume(unsigned fault) {
     ASSERT_TRUE(mode_begin(EXO_ASSIST_EXEC_ACTIVE,15000,100,100),"speed excursion entry");
     for(unsigned n=0;n<1500;n++)ASSERT_TRUE(mode_tick(n,0),"speed warmup");
-    ASSERT_TRUE(mode_tick(1500,8)&&zero_pair(),"operating speed limit immediately zeros commands");
+    ASSERT_TRUE(mode_tick(1500,fault)&&zero_pair(),"operating angle/speed limits immediately zero commands");
     exo_adaptive_log_t log;ASSERT_TRUE(exo_adaptive_runtime_snapshot(&log)&&
         !log.output.leg[0].rearm_required&&(log.output.leg[0].faults&EXO_ADAPTIVE_FAULT_RANGE),"operating pause has no hard latch");
     unsigned resumed=0;
@@ -275,6 +289,6 @@ static bool speed_window_resume(void) {
 #ifndef EXO_ADAPTIVE_MODE_MAIN
 #define EXO_ADAPTIVE_MODE_MAIN main
 #endif
-int EXO_ADAPTIVE_MODE_MAIN(void) {return regular_mode()&&capture_race(true)&&capture_race(false)&&speed_window_resume()&&
+int EXO_ADAPTIVE_MODE_MAIN(void) {return regular_mode()&&capture_race(true)&&capture_race(false)&&operating_window_resume(8)&&operating_window_resume(9)&&
     source_spacing(30500,false)&&source_spacing(40000,false)&&source_spacing(50000,false)&&
     source_spacing(51000,false)&&source_spacing(51000,true)?0:1;}

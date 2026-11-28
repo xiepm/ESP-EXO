@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "scope": "human_wear_only",
+  "status": "PENDING_HUMAN_WEAR_VALIDATION",
+  "evidence": [],
+  "validated": {},
+  "pending": ["effective_hip_excursion", "soft_tissue_and_cuff_portrait_change", "coupled_event_detection_quality", "assistance_phase_contamination", "asymmetric_contralateral_quality_threshold"]
+}

@@ -38,7 +38,7 @@ bool exo_adaptive_config_valid(const exo_adaptive_config_t *c) {
            !range(l->torque_limit_nm,0,15)||!range(l->slew_nm_s,0,250)||
            !range(l->positive_power_w,0,100)||!range(l->negative_power_w,0,100)||
            !range(l->minimum_angle_deg,-90,90)||!range(l->maximum_angle_deg,-90,120)||
-           !range(l->maximum_velocity_deg_s,0,500)||!range(l->fade_s,0.1f,10)||
+           !range(l->maximum_velocity_deg_s,0,600)||!range(l->fade_s,0.1f,10)||
            !range(l->transition_s,0.1f,10)) return false;
         if(l->enabled && (l->torque_limit_nm<=0||l->slew_nm_s<=0||
             l->positive_power_w<=0||l->negative_power_w<=0||
@@ -54,8 +54,8 @@ exo_adaptive_config_t exo_adaptive_walking_preset_for_peak(float peak_nm) {
     /* A stance plateau is waveform shape, not an abrupt cadence change.
      * Keep shape adaptation, reduce phase/frequency chasing of that residual. */
     c.afo.phase_gain=1;c.afo.frequency_gain=2;
-    /* User-requested walking envelope (2026-11-18): -40..90 deg,
-     * |velocity|<=400 deg/s. Historical bench/trial presets are independent.
+    /* User-requested walking envelope (2026-11-23): -40..90 deg,
+     * |velocity|<=600 deg/s. Historical bench/trial presets are independent.
      * These are command guards, not a validated range for every wearer. */
     for(unsigned i=0;i<2;i++)c.leg[i]=(exo_adaptive_leg_config_t){
         .enabled=1,.strength=1,.flex_amplitude_nm=peak_nm,.flex_peak_phase=.75f,.flex_width=.1f,
@@ -63,12 +63,12 @@ exo_adaptive_config_t exo_adaptive_walking_preset_for_peak(float peak_nm) {
         .torque_limit_nm=fmaxf(.5f,peak_nm),
         /* Gaussian sigma=.1 at <=2.5 Hz needs <228 Nm/s at 15 Nm.
          * Retain the existing 80 W ceiling when expanding the velocity window:
-         * at 400 deg/s it limits torque to ~11.46 Nm, not 15 Nm.
+         * at 600 deg/s it limits torque to ~7.64 Nm, not 15 Nm.
          * Scale with the user's peak; zero amplitude cannot generate torque. */
         .slew_nm_s=fmaxf(1,peak_nm/15.0f*250.0f),
         .positive_power_w=fmaxf(1,peak_nm/15.0f*80.0f),
         .negative_power_w=fmaxf(1,peak_nm/15.0f*80.0f),
-        .minimum_angle_deg=-40,.maximum_angle_deg=90,.maximum_velocity_deg_s=400,
+        .minimum_angle_deg=-40,.maximum_angle_deg=90,.maximum_velocity_deg_s=600,
         .fade_s=3,.transition_s=3};
     return c;
 }
@@ -136,4 +136,15 @@ bool exo_adaptive_config_decode(exo_adaptive_config_t *c,const uint8_t *b,uint32
 #undef READ_FLOAT
     if(index!=size-4||!exo_adaptive_config_valid(&candidate)) return false;
     *c=candidate;return true;
+}
+
+/* IC coordinate: early-stance extension and pre/initial-swing flexion.
+ * Engineering starting points, not a universal or validated prescription. */
+exo_adaptive_config_t exo_adaptive_standard_walking_preset_for_peak(float peak_nm) {
+    exo_adaptive_config_t c=exo_adaptive_walking_preset_for_peak(peak_nm);
+    for(unsigned i=0;i<2;i++) {
+        c.leg[i].ext_peak_phase=.10f;c.leg[i].ext_width=.10f;
+        c.leg[i].flex_peak_phase=.60f;c.leg[i].flex_width=.10f;
+    }
+    return c;
 }

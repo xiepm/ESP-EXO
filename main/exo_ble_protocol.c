@@ -125,6 +125,10 @@ static bool request_payload_size(uint8_t opcode, uint8_t *payload_size) {
 	}
 
 	switch (opcode) {
+    case EXO_BLE_OPCODE_GET_GAUSSIAN:*payload_size=1;return true;
+    case EXO_BLE_OPCODE_STAGE_GAUSSIAN:*payload_size=16;return true;
+    case EXO_BLE_OPCODE_COMMIT_GAUSSIAN:*payload_size=2;return true;
+    case EXO_BLE_OPCODE_GET_PHASE_STREAM:
 	case EXO_BLE_OPCODE_GET_INFO:
     case EXO_BLE_OPCODE_PREPARE_ADAPTIVE_TRIAL:
     case EXO_BLE_OPCODE_CHECK_ADAPTIVE_TRIAL:
@@ -174,6 +178,8 @@ static bool request_payload_size(uint8_t opcode, uint8_t *payload_size) {
 		return true;
     case EXO_BLE_OPCODE_SET_PULSE_TIMING:
         *payload_size=16U; return true;
+    case EXO_BLE_OPCODE_GET_MOTION_OBSERVATION:
+    case EXO_BLE_OPCODE_GET_ASSIST_CHAIN:
     case EXO_BLE_OPCODE_SET_PULSE_WINDOW:
         *payload_size=4U; return true;
 	case EXO_BLE_OPCODE_SET_ASSIST_CONFIG_WITH_LIMIT:
@@ -426,6 +432,24 @@ exo_ble_protocol_decode_request(const uint8_t *frame, size_t frame_len,
 		return EXO_BLE_RESULT_INVALID_PAYLOAD;
 	}
 
+    if(request->opcode==EXO_BLE_OPCODE_GET_GAUSSIAN||request->opcode==EXO_BLE_OPCODE_STAGE_GAUSSIAN||
+       request->opcode==EXO_BLE_OPCODE_COMMIT_GAUSSIAN) {
+        memcpy(request->gaussian_payload,&frame[FRAME_PAYLOAD_OFFSET],request->payload_len);
+        if(request->opcode==EXO_BLE_OPCODE_GET_GAUSSIAN&&request->gaussian_payload[0]>3)return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        return EXO_BLE_RESULT_OK;
+    }
+    if (request->opcode == EXO_BLE_OPCODE_GET_MOTION_OBSERVATION) {
+        if(frame[4]!=1 || frame[5]>14 || (frame[5]==0)!=(read_u16_le(frame+6)==0))
+            return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        request->chain_page=frame[5];request->chain_token=read_u16_le(frame+6);
+        return EXO_BLE_RESULT_OK;
+    }
+    if (request->opcode == EXO_BLE_OPCODE_GET_ASSIST_CHAIN) {
+        if(frame[4]>1 || frame[5]>4 || (frame[5]==0)!=(read_u16_le(frame+6)==0))
+            return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        request->side=frame[4];request->chain_page=frame[5];request->chain_token=read_u16_le(frame+6);
+        return EXO_BLE_RESULT_OK;
+    }
     if (request->opcode == EXO_BLE_OPCODE_GET_BOARD_SENSOR) {
         if (frame[4] > 3U) return EXO_BLE_RESULT_INVALID_PAYLOAD;
         request->board_sensor_page = frame[4];
@@ -578,12 +602,22 @@ exo_ble_protocol_decode_request(const uint8_t *frame, size_t frame_len,
 		const uint16_t channel_mask =
 			read_u16_le(&frame[FRAME_PAYLOAD_OFFSET + 1U]);
 		if ((rate_hz != 5U && rate_hz != 10U && rate_hz != 20U) ||
-			channel_mask == 0U ||
-			(channel_mask & ~EXO_BLE_TELEMETRY_CHANNELS_MASK) != 0U) {
+			(channel_mask & EXO_BLE_TELEMETRY_CHANNELS_MASK) == 0U ||
+            (channel_mask & ~(EXO_BLE_TELEMETRY_CHANNELS_MASK | 0xF800U)) != 0U) {
 			return EXO_BLE_RESULT_INVALID_PAYLOAD;
 		}
 		request->telemetry_start.rate_hz = rate_hz;
-		request->telemetry_start.channel_mask = channel_mask;
+		request->telemetry_start.channel_mask = channel_mask & EXO_BLE_TELEMETRY_CHANNELS_MASK;
+        request->telemetry_start.batch_notifications = (channel_mask & 0x8000U) != 0U;
+        request->telemetry_start.assist_diagnostics = (channel_mask & 0x4000U) != 0U;
+        request->telemetry_start.auxiliary_afo = (channel_mask & 0x0800U) != 0U;
+        if(request->telemetry_start.auxiliary_afo && !(channel_mask & 0x1000U))return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        request->telemetry_start.phase_trace = (channel_mask & 0x1000U) != 0U;
+        request->telemetry_start.observation_phases = (channel_mask & 0x2000U) != 0U;
+        if(request->telemetry_start.observation_phases && !(channel_mask & EXO_BLE_TELEMETRY_CHANNEL_GAIT_PHASE))return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        if(request->telemetry_start.phase_trace&&(!request->telemetry_start.observation_phases||
+            request->telemetry_start.assist_diagnostics||rate_hz>10U))return EXO_BLE_RESULT_INVALID_PAYLOAD;
+        if(request->telemetry_start.assist_diagnostics && rate_hz>10U)return EXO_BLE_RESULT_INVALID_PAYLOAD;
 	}
 
 	return EXO_BLE_RESULT_OK;
@@ -866,7 +900,7 @@ bool exo_ble_protocol_encode_gait_status(
 		status->estimator_id > EXO_BLE_GAIT_ESTIMATOR_HIP_EVENT_TBE ||
 		status->estimator_state > EXO_BLE_GAIT_STATE_DEGRADED ||
 		(status->gait_flags & ~EXO_BLE_GAIT_FLAGS_MASK) != 0U ||
-		status->phase_origin > EXO_BLE_GAIT_ORIGIN_HIP_EXTENSION_PEAK ||
+		status->phase_origin > EXO_BLE_GAIT_ORIGIN_INITIAL_CONTACT_ESTIMATE ||
 		(status->quality_flags & ~EXO_BLE_GAIT_QUALITY_FLAGS_MASK) != 0U) {
 		return false;
 	}
@@ -887,9 +921,10 @@ bool exo_ble_protocol_encode_gait_status(
 		(any_phase_valid
 			 ? status->cadence_x100 > EXO_BLE_GAIT_CADENCE_X100_MAX
 			 : status->cadence_x100 != EXO_BLE_GAIT_FIXED_INVALID) ||
-		(any_phase_valid
-			 ? status->confidence_x10000 > EXO_BLE_GAIT_CONFIDENCE_X10000_MAX
-			 : status->confidence_x10000 != EXO_BLE_GAIT_FIXED_INVALID)) {
+		/* Confidence describes input/phase quality independently of phase
+		 * availability. Standing/acquiring can report a valid zero score. */
+		(status->confidence_x10000 != EXO_BLE_GAIT_FIXED_INVALID &&
+		 status->confidence_x10000 > EXO_BLE_GAIT_CONFIDENCE_X10000_MAX)) {
 		return false;
 	}
 	if (!begin_response(EXO_BLE_RESPONSE_GAIT_STATUS, request_id,
@@ -1090,7 +1125,34 @@ bool exo_ble_protocol_encode_telemetry_sample(
 	return true;
 }
 
+/* Phase paths use the same sample identity/time/flags as ordinary telemetry.
+ * Distinct packet types avoid expanding the one-byte wire channel mask. */
+bool exo_ble_protocol_encode_phase_sample(const exo_ble_wire_telemetry_sample_t *sample,
+    unsigned path,uint8_t *frame,size_t capacity,size_t *length) {
+    if(length)*length=0;
+    if(!sample||path>1||sample->channel!=EXO_BLE_TELEMETRY_CHANNEL_GAIT_PHASE)return false;
+    if(!exo_ble_protocol_encode_telemetry_sample(sample,frame,capacity,length))return false;
+    frame[1]=(uint8_t)(6+path);return true;
+}
 /* 逐字节编码，MTU=23也只占一个20字节响应。计数饱和由业务层完成。 */
+bool exo_ble_protocol_encode_motion_observation(uint8_t id,uint8_t page,uint16_t token,
+    const uint16_t words[6],uint8_t *frame,size_t capacity,size_t *length) {
+    if(length)*length=0;
+    if(page>14||!token||!words||
+       !begin_response(EXO_BLE_OPCODE_GET_MOTION_OBSERVATION|0x80,id,16,true,frame,capacity,length))return false;
+    frame[4]=1;frame[5]=page;write_u16_le(frame+6,token);
+    for(unsigned i=0;i<6;i++)write_u16_le(frame+8+2*i,words[i]);
+    return true;
+}
+bool exo_ble_protocol_encode_assist_chain(uint8_t id,uint8_t side,uint8_t page,
+    uint16_t token,const uint16_t words[6],uint8_t *frame,size_t capacity,size_t *length) {
+    if(length)*length=0;
+    if(side>1||page>4||!token||!words||
+       !begin_response(EXO_BLE_OPCODE_GET_ASSIST_CHAIN|0x80,id,16,true,frame,capacity,length))return false;
+    frame[4]=side;frame[5]=page;write_u16_le(frame+6,token);
+    for(unsigned i=0;i<6;i++)write_u16_le(frame+8+2*i,words[i]);
+    return true;
+}
 bool exo_ble_protocol_encode_afo_status(uint8_t id,const exo_ble_afo_status_t *s,
     uint8_t *frame,size_t capacity,size_t *length) {
     if(length)*length=0;

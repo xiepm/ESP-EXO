@@ -2,6 +2,8 @@
 #define EXO_ADAPTIVE_RUNTIME_H
 #include "esp_err.h"
 #include "exo_adaptive.h"
+/* Only the control task may copy the compact first-fault evidence. */
+void exo_adaptive_runtime_health_fault(unsigned side,uint16_t *words);
 #include "exo_sensor_snapshot.h"
 #include "exo_assist.h"
 #include "exo_controller.h"
@@ -84,12 +86,24 @@ uint32_t exo_adaptive_runtime_permit(const exo_assist_snapshot_t *assist, bool o
 esp_err_t exo_adaptive_runtime_save(void);
 esp_err_t exo_adaptive_runtime_load(void);
 bool exo_adaptive_runtime_last_change(exo_adaptive_config_change_t *change);
+void exo_adaptive_runtime_update_with_gait(const exo_sensor_snapshot_t *s, const exo_gait_estimate_t *gait,
+    uint32_t permit_epoch, uint32_t system_state, bool emergency);
+#ifndef ESP_PLATFORM
 void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s, uint32_t permit_epoch,
     uint32_t system_state, bool emergency);
+#endif
 /* 当周期最终出口完成后调用，静态32槽环按10Hz入队，满时丢最旧并计数。 */
 void exo_adaptive_runtime_finish(float left_command, float right_command, bool left_valid, bool right_valid,
     uint32_t previous_control_execution_us);
 bool exo_adaptive_runtime_snapshot(exo_adaptive_log_t *log);
+/* Frozen after composition/send: all five diagnostic pages describe one tick. */
+typedef struct {
+    exo_adaptive_log_t tick;
+    float suggestion_nm[2], applied_nm[2];
+    bool suggestion_valid, output_gate_open, assist_accepted;
+    uint8_t reject_reason;
+} exo_assist_chain_t;
+bool exo_adaptive_runtime_chain(exo_assist_chain_t *chain);
 bool exo_adaptive_runtime_pop(exo_adaptive_log_t *log);
 /* 100Hz锁相下降沿独立入环；UART消费，不提高旧ADAPT CSV速率。 */
 bool exo_adaptive_runtime_pop_lock_loss(exo_adaptive_lock_record_t *record);

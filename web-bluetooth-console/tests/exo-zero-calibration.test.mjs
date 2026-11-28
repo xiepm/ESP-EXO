@@ -12,11 +12,36 @@ const assertPair=(left=joint(0),right=joint(1),lc=calibration(0),rc=calibration(
   assertCapturedZeroPair(left,right,lc,rc,state);
 const saved=(side)=>({side,actuator:side===0?1:0,direction:side===0?2:1,
   stored:true,bindingMatches:true,savedZeroDegrees:calibration(side).softwareZeroDegrees});
+
+test('0.11.23 permits atomic recalibration while retaining capability and unknown-version gates',()=>{
+  const info={firmware:[0,11,23],capabilities:0xff7f,
+    protocolMinVersion:1,protocolMaxVersion:1,maxFrameSize:20};
+  assert.equal(assessDeviceCompatibility(info).accepted,true);
+  assert.equal(supportsAtomicZeroCapture(info),true);
+  for(const bit of [8,14])
+    assert.equal(supportsAtomicZeroCapture({...info,capabilities:info.capabilities&~(1<<bit)}),false);
+  assert.equal(supportsAtomicZeroCapture({...info,firmware:[0,11,49]}),false);
+});
+
+test('0.11.23 uses persistent pair calibration instead of the legacy RAM-only path',()=>{
+  const info={firmware:[0,11,23],capabilities:0xff7f};
+  assert.equal(supportsPersistentCalibration(info),true);
+  for(const bit of [8,13,14])
+    assert.equal(supportsPersistentCalibration({...info,capabilities:info.capabilities&~(1<<bit)}),false);
+  assert.equal(supportsPersistentCalibration({...info,firmware:[0,11,49]}),false);
+});
+test('0.11.24 retains pair capture and persistent calibration capability requirements',()=>{
+  const info={firmware:[0,11,24],capabilities:0xff7f};
+  assert.equal(supportsAtomicZeroCapture(info),true);
+  assert.equal(supportsPersistentCalibration(info),true);
+  assert.equal(supportsAtomicZeroCapture({...info,capabilities:0}),false);
+  assert.equal(supportsPersistentCalibration({...info,capabilities:0}),false);
+});
 test('persistent calibration is version gated and distinguishes saved configuration from feedback',()=>{
   const info={firmware:[0,11,9],capabilities:0xff7f};
   assert.equal(supportsPersistentCalibration(info),true);
   assert.equal(assessDeviceCompatibility({...info,protocolMinVersion:1,protocolMaxVersion:1,maxFrameSize:20}).accepted,true);
-  for(const firmware of [[0,11,8],[0,11,24]])assert.equal(supportsPersistentCalibration({...info,firmware}),false);
+  for(const firmware of [[0,11,8],[0,11,49]])assert.equal(supportsPersistentCalibration({...info,firmware}),false);
   assert.equal(supportsPersistentCalibration({...info,capabilities:0}),false);
   assert.equal(persistentZeroReadiness(saved(0),saved(1),false,false),'零位已保存，等待电机反馈');
   assert.equal(persistentZeroReadiness(saved(0),saved(1),true,true),'零位已生效，无需重复校准');

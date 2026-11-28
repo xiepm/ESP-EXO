@@ -225,7 +225,7 @@ test("exports the product BLE v1 constants", () => {
     JOINT_FLAGS_MASK: 0x3f,
     CONTROL_CONFIG_FLAGS_MASK: 0x03,
     GAIT_FLAGS_MASK: 0x3f,
-    GAIT_QUALITY_FLAGS_MASK: 0x7fff,
+    GAIT_QUALITY_FLAGS_MASK: 0xffff,
     ASSIST_FLAGS_MASK: 0x7f,
     ASSIST_EXECUTION_PACKED_RESERVED_MASK: 0xcc,
     SENSOR_MASK: 0x00ff,
@@ -779,7 +779,8 @@ test("stage 9 response enums and future flag bits remain observable", () => {
   assert.equal(gait.estimatorStateName, "UNKNOWN(0x7b)");
   assert.equal(gait.phaseOriginName, "UNKNOWN(0x7c)");
   assert.equal(gait.decodedGaitFlags.unknown, 0x80);
-  assert.equal(gait.decodedQualityFlags.unknown, 0x8000);
+  assert.equal(gait.decodedQualityFlags.unknown, 0);
+  assert.equal(gait.decodedQualityFlags.contactInferred, true);
 
   const assist = parseResponse(fromHex(
     "01 87 52 10 01 7A 00 01 7C 01 00 00 00 81 7D 00 00 80 00 00",

@@ -11,6 +11,7 @@
  */
 
 #include "exo_control_loop.h"
+#include "exo_control_health.h"
 
 #include <limits.h>
 #include <math.h>
@@ -19,16 +20,23 @@
 #include "esp_timer.h"
 #include "exo_assist.h"
 #include "exo_adaptive_runtime.h"
+#include "exo_assist_diagnostic.h"
 #include "exo_config.h"
 #include "exo_sensor_snapshot.h"
+#include "exo_body_record.h"
 #include "exo_system.h"
 #include "exo_telemetry.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gait_estimator.h"
 #include "hip_joint.h"
+#if CONFIG_EXO_OBSERVATION_SHADOW
+#include "exo_observation_runtime.h"
+#include "exo_phase_trace.h"
+#include "exo_afo_aux_trace.h"
+#endif
 
-#define EXO_CONTROL_TASK_STACK_BYTES 6144U
+#define EXO_CONTROL_TASK_STACK_BYTES 8192U
 #define EXO_CONTROL_TASK_PRIORITY 9U
 #define EXO_CONTROL_TASK_CORE 1
 #define EXO_CONTROL_PERIOD_TOLERANCE_US 1000U
@@ -67,6 +75,15 @@ static portMUX_TYPE s_diagnostics_lock = portMUX_INITIALIZER_UNLOCKED;
 /* 下面两个上下文只由永久控制任务读写，静态分配且不需要运行期互斥。 */
 static exo_sensor_snapshot_builder_t s_sensor_builder;
 static exo_gait_estimator_t s_gait_estimator;
+static exo_control_health_t s_health;
+static void pack_health(uint16_t *w) {
+    exo_control_health_take(&s_health,w);
+    exo_adaptive_runtime_health_fault(0,w+50);exo_adaptive_runtime_health_fault(1,w+82);w[114]=0;
+}
+typedef struct {const exo_assist_chain_t *chain;const exo_assist_snapshot_t *contract;} diagnostic_context_t;
+static void pack_diagnostic(void *context,uint16_t words[2][EXO_ASSIST_DIAG_WORDS]) {
+    const diagnostic_context_t *c=context;exo_assist_diagnostic_pack(c->chain,c->contract,words);
+}
 
 /* 诊断字段宽度有限；极端或异常时间值采用饱和表示，避免转换后回绕。 */
 static uint32_t clamp_duration_us(int64_t duration_us) {
@@ -151,7 +168,7 @@ static void push_phase10_telemetry(
 	int64_t cycle_start_us, const exo_sensor_snapshot_t *sensor_snapshot,
 	const exo_gait_estimate_t *gait_estimate,
 	const exo_assist_result_t *assist_result,
-	const exo_controller_tick_result_t *control_result) {
+	const exo_controller_tick_result_t *control_result, const exo_assist_snapshot_t *contract) {
 	if (sensor_snapshot == NULL || gait_estimate == NULL ||
 		assist_result == NULL || control_result == NULL) {
 		return;
@@ -160,12 +177,6 @@ static void push_phase10_telemetry(
 	exo_system_control_state_t system_state = {0};
 	(void)exo_system_get_control_state(&system_state);
 
-	const bool left_kinematics_valid =
-		(sensor_snapshot->valid_sensor_mask &
-		 EXO_SENSOR_LEFT_HIP_KINEMATICS) != 0U;
-	const bool right_kinematics_valid =
-		(sensor_snapshot->valid_sensor_mask &
-		 EXO_SENSOR_RIGHT_HIP_KINEMATICS) != 0U;
 	const bool left_motor_torque_valid =
 		(sensor_snapshot->valid_sensor_mask &
 		 EXO_SENSOR_LEFT_MOTOR_TORQUE_ESTIMATE) != 0U;
@@ -176,8 +187,6 @@ static void push_phase10_telemetry(
 		(gait_estimate->valid_flags & EXO_GAIT_VALID_LEFT_PHASE) != 0U;
 	const bool right_phase_valid =
 		(gait_estimate->valid_flags & EXO_GAIT_VALID_RIGHT_PHASE) != 0U;
-	const bool confidence_valid =
-		(gait_estimate->valid_flags & EXO_GAIT_VALID_CONFIDENCE) != 0U;
 	const bool torque_suggestion_valid =
 		assist_result->valid &&
 		assist_result->output_kind == EXO_ASSIST_OUTPUT_TORQUE_FF_DELTA;
@@ -224,18 +233,6 @@ static void push_phase10_telemetry(
 					   ? EXO_TELEMETRY_SAMPLE_FLAG_REAL_OUTPUT_ENABLED
 					   : 0U)),
 		.activation_epoch = assist_result->activation_epoch,
-		.joint_position_deg = {
-			.left = sensor_snapshot->left.joint_sample.position_deg,
-			.right = sensor_snapshot->right.joint_sample.position_deg,
-			.left_valid = left_kinematics_valid,
-			.right_valid = right_kinematics_valid,
-		},
-		.joint_velocity_deg_s = {
-			.left = sensor_snapshot->left.joint_sample.velocity_deg_s,
-			.right = sensor_snapshot->right.joint_sample.velocity_deg_s,
-			.left_valid = left_kinematics_valid,
-			.right_valid = right_kinematics_valid,
-		},
 		.motor_torque_nm = {
 			.left = sensor_snapshot->left.joint_sample.torque_nm,
 			.right = sensor_snapshot->right.joint_sample.torque_nm,
@@ -254,8 +251,12 @@ static void push_phase10_telemetry(
 			.left_valid = torque_suggestion_valid,
 			.right_valid = torque_suggestion_valid,
 		},
-		.gait_confidence_01 = gait_estimate->confidence_01,
-		.gait_confidence_valid = confidence_valid,
+		.gait_confidence_01 = {
+            .left = gait_estimate->left_confidence_01,
+            .right = gait_estimate->right_confidence_01,
+            .left_valid = (gait_estimate->valid_flags & EXO_GAIT_VALID_LEFT_CONFIDENCE) != 0U,
+            .right_valid = (gait_estimate->valid_flags & EXO_GAIT_VALID_RIGHT_CONFIDENCE) != 0U,
+        },
 		.final_command = control_result->final_command,
 		.final_left_valid = left_send_succeeded,
 		.final_right_valid = right_send_succeeded,
@@ -266,6 +267,49 @@ static void push_phase10_telemetry(
 			.right_valid = right_send_succeeded,
 		},
 	};
+    exo_telemetry_set_joint_motion(&input, sensor_snapshot);
+#if CONFIG_EXO_OBSERVATION_SHADOW
+    static exo_observation_runtime_snapshot_t observation; /* sole control-task owner */
+    if(exo_observation_runtime_snapshot(&observation)&&
+       observation.observation.source_snapshot_sequence==sensor_snapshot->sequence&&
+       observation.observation.captured_us==sensor_snapshot->captured_us) {
+        for(unsigned path=0;path<2;path++) {
+            const exo_observed_phase_t *l=path?&observation.observation.side[0].phase_geometry:&observation.observation.side[0].phase_time;
+            const exo_observed_phase_t *r=path?&observation.observation.side[1].phase_geometry:&observation.observation.side[1].phase_time;
+            input.observed_phase_01[path]=(exo_telemetry_pair_input_t){l->phase_01,r->phase_01,l->valid,r->valid};
+        }
+    }
+#endif
+    static exo_assist_chain_t diagnostic_chain; /* Single control-task owner. */
+    diagnostic_context_t context={&diagnostic_chain,contract};
+    const bool diagnostic_active=exo_telemetry_diagnostic_active();
+    const uint16_t trace_stream=exo_telemetry_phase_trace_stream();
+    if(diagnostic_active)input.pack_health=pack_health;
+    if((diagnostic_active||trace_stream) && exo_adaptive_runtime_chain(&diagnostic_chain) && diagnostic_chain.tick.input.sequence==sensor_snapshot->sequence) {
+        input.diagnostic_valid=true;
+        exo_assist_diagnostic_reasons(&diagnostic_chain,contract,input.diagnostic);
+        input.pack_diagnostic=pack_diagnostic;input.diagnostic_context=&context;
+    }
+#if CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
+    static exo_phase_trace_t trace;
+    static uint16_t trace_diagnostic[2][EXO_ASSIST_DIAG_WORDS];
+    if(trace_stream&&observation.observation.source_snapshot_sequence==sensor_snapshot->sequence&&
+        observation.observation.captured_us==sensor_snapshot->captured_us) {
+        if(input.diagnostic_valid)exo_assist_diagnostic_pack(&diagnostic_chain,contract,trace_diagnostic);
+        exo_phase_trace_collect(&trace,trace_stream,&observation,input.diagnostic_valid,
+            (const uint16_t (*)[EXO_ASSIST_DIAG_WORDS])trace_diagnostic);
+        const uint16_t auxiliary_stream=exo_telemetry_auxiliary_stream();
+        if(auxiliary_stream==trace_stream) {
+            static exo_afo_aux_trace_t auxiliary_trace;
+            exo_afo_runtime_snapshot_t auxiliary;
+            bool available=exo_observation_runtime_auxiliary_snapshot(&auxiliary);
+            exo_afo_aux_trace_collect(&auxiliary_trace,auxiliary_stream,&observation.observation,&auxiliary,available);
+            input.pack_auxiliary=exo_afo_aux_trace_pack;input.auxiliary_context=&auxiliary_trace;
+        }
+        input.pack_phase_reset=exo_phase_reset_pack;
+        input.pack_phase_trace=exo_phase_trace_pack;input.phase_trace_context=&trace;input.phase_trace_stream=trace_stream;
+    }
+#endif
 	exo_telemetry_push(&input);
 }
 
@@ -408,7 +452,7 @@ static void publish_cycle_snapshot(control_loop_diagnostics_t *diagnostics,
 	if (lag_ticks >= period_ticks) {
 		deadline_misses = 1U;
 		skipped_cycles = (uint64_t)(lag_ticks / period_ticks);
-		*last_wake_tick = after_cycle_tick;
+		*last_wake_tick += (TickType_t)exo_control_skip_ticks(*last_wake_tick,after_cycle_tick,period_ticks);
 	}
 	update_timing_fields(diagnostics, execution_us, deadline_misses,
 						 skipped_cycles);
@@ -453,6 +497,8 @@ static void control_task(void *arg) {
 	 */
 	for (;;) {
 		xTaskDelayUntil(&last_wake_tick, period_ticks);
+        const uint32_t wake_late_us=(uint32_t)(xTaskGetTickCount()-last_wake_tick)*(1000000U/configTICK_RATE_HZ);
+        uint32_t stages[8]={0};
 		const int64_t cycle_start_us = esp_timer_get_time();
 
 		hip_joint_snapshot_t left_snapshot = {0};
@@ -465,6 +511,7 @@ static void control_task(void *arg) {
 		 * capture clock must follow both copies, otherwise a valid new frame
 		 * appears to come from the future and latches the AFO input fault. */
 		const int64_t sensor_capture_us = esp_timer_get_time();
+        stages[0]=clamp_duration_us(sensor_capture_us-cycle_start_us);
 
 		/*
 		 * 阶段9算法链在系统输出门之前运行，所以即使整机仍在IDLE，也能观察站立、
@@ -490,15 +537,25 @@ static void control_task(void *arg) {
 			esp_timer_get_time() - stage_start_us);
 
 		stage_start_us = esp_timer_get_time();
+#if !CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
 		if (algorithm_result == ESP_OK &&
 			!exo_gait_estimator_update(&s_gait_estimator, &sensor_snapshot,
 								   &gait_estimate)) {
 			algorithm_result = ESP_FAIL;
 		}
-		const uint32_t gait_update_us = clamp_duration_us(
+#endif
+#if CONFIG_EXO_OBSERVATION_SHADOW
+            /* Layer 1 has its own output. No pointer to gait_estimate, adaptive
+             * state or actuator commands is provided. Timing is included in
+             * this observer stage and also published separately by runtime. */
+            if (algorithm_result == ESP_OK)
+                exo_observation_runtime_update(&sensor_snapshot);
+#endif
+			const uint32_t gait_update_us = clamp_duration_us(
 			esp_timer_get_time() - stage_start_us);
 
 		stage_start_us = esp_timer_get_time();
+        stages[1]=snapshot_build_us;stages[2]=gait_update_us;
 		/* AFO观察器沿用同一控制任务与快照；无第二运动任务，无NVS/BLE I/O。
 		 * 非新策略、未START或故障时permit=0，只估计/记录而不能产生建议。 */
         exo_system_control_state_t adaptive_system={0};
@@ -506,8 +563,14 @@ static void control_task(void *arg) {
         (void)exo_system_get_control_state(&adaptive_system);
         (void)exo_assist_get_snapshot(&adaptive_contract);
         uint32_t adaptive_permit=exo_adaptive_runtime_permit(&adaptive_contract,adaptive_system.output_allowed);
-        exo_adaptive_runtime_update(&sensor_snapshot,adaptive_permit,(uint32_t)adaptive_system.state,
+#if CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
+        exo_observation_runtime_control(&sensor_snapshot,adaptive_permit,
+            adaptive_system.state==EXO_SYSTEM_STATE_ERROR,&gait_estimate);
+#endif
+        exo_adaptive_runtime_update_with_gait(&sensor_snapshot,&gait_estimate,adaptive_permit,(uint32_t)adaptive_system.state,
             adaptive_system.state==EXO_SYSTEM_STATE_ERROR);
+        stages[3]=clamp_duration_us(esp_timer_get_time()-stage_start_us);
+        const int64_t assist_start_us=esp_timer_get_time();
 		if (algorithm_result == ESP_OK) {
 			const esp_err_t assist_result =
 				exo_assist_process_tick(&sensor_snapshot, &gait_estimate,
@@ -516,6 +579,7 @@ static void control_task(void *arg) {
 				algorithm_result = assist_result;
 			}
 		}
+        stages[4]=clamp_duration_us(esp_timer_get_time()-assist_start_us);
 		const uint32_t assist_update_us = clamp_duration_us(
 			esp_timer_get_time() - stage_start_us);
 
@@ -523,10 +587,13 @@ static void control_task(void *arg) {
 		 * 把同一周期的 assist result 及其来源序号直接交给输出门。controller 会
 		 * 再核对 epoch/sequence/timestamp，最终纯值结果供本周期诊断与遥测使用。
 		 */
+		stage_start_us=esp_timer_get_time();
 		const esp_err_t output_result = exo_system_process_control_tick(
 			sensor_capture_us, &sensor_snapshot, &assist_tick_result, sensor_snapshot.sequence,
 			gait_estimate.sequence, &control_tick_result);
 
+        stages[5]=clamp_duration_us(esp_timer_get_time()-stage_start_us);
+        stage_start_us=esp_timer_get_time();
         const bool adaptive_left_sent=g_exo_hardware_config.hip_joint[EXO_HIP_JOINT_LEFT].actuator==EXO_ACTUATOR_A
             ? control_tick_result.actuator_a_send_succeeded : control_tick_result.actuator_b_send_succeeded;
         const bool adaptive_right_sent=g_exo_hardware_config.hip_joint[EXO_HIP_JOINT_RIGHT].actuator==EXO_ACTUATOR_A
@@ -535,6 +602,7 @@ static void control_task(void *arg) {
             control_tick_result.final_command.right.torque_ff_nm,adaptive_left_sent,adaptive_right_sent,
             diagnostics.snapshot.last_execution_us);
         exo_adaptive_runtime_trace_finish(&sensor_snapshot,&assist_tick_result,&control_tick_result,output_result);
+        exo_body_record_capture(&sensor_snapshot); /* read-only, optional 100 Hz recorder */
 
 		/*
 		 * 控制输出结果确定后再采样，才能区分“策略建议”与“确实加入并发送的助力”。
@@ -542,7 +610,8 @@ static void control_task(void *arg) {
 		 */
 		push_phase10_telemetry(sensor_capture_us, &sensor_snapshot,
 						   &gait_estimate, &assist_tick_result,
-						   &control_tick_result);
+						   &control_tick_result, &adaptive_contract);
+        stages[6]=clamp_duration_us(esp_timer_get_time()-stage_start_us);
 		const bool sample_stack = stack_sample_countdown == 0U;
 		if (sample_stack) {
 			stack_high_water_mark_bytes =
@@ -565,8 +634,14 @@ static void control_task(void *arg) {
 			stack_high_water_mark_bytes);
 
 		/* 最后发布双缓冲；它自身的复制和锁等待也计入本周期execution。 */
+        const uint64_t old_skips=diagnostics.snapshot.skipped_cycle_count;
 		publish_cycle_snapshot(&diagnostics, cycle_start_us, period_ticks,
 							   &last_wake_tick);
+        uint32_t total=0;for(unsigned i=0;i<7;i++)total+=stages[i];
+        stages[7]=diagnostics.snapshot.last_execution_us>total?diagnostics.snapshot.last_execution_us-total:0;
+        exo_control_health_record(&s_health,sensor_snapshot.sequence,
+            diagnostics.snapshot.last_period_us,diagnostics.snapshot.last_execution_us,stages,wake_late_us,
+            (uint32_t)(diagnostics.snapshot.skipped_cycle_count-old_skips));
 	}
 }
 
@@ -608,7 +683,11 @@ esp_err_t exo_control_loop_init(void) {
 	 * 纯内存算法对象必须在任务创建前一次性校验。若静态配置无效，拒绝启动控制
 	 * 任务，比让一个永久任务每10 ms重复报错更容易定位，也不会留下半初始化对象。
 	 */
-	if (!exo_sensor_snapshot_builder_init(&s_sensor_builder,
+    bool observation_ready = true;
+#if CONFIG_EXO_OBSERVATION_SHADOW
+    observation_ready = frequency_hz == 100U && exo_observation_runtime_init();
+#endif
+	if (!observation_ready || !exo_sensor_snapshot_builder_init(&s_sensor_builder,
 									   &g_exo_sensor_snapshot_config) ||
 		!exo_gait_estimator_init(&s_gait_estimator,
 							 &g_exo_gait_estimator_config)) {

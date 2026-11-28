@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "exo_ble_protocol.h"
+#include "exo_ble_transport.h"
 #include "exo_sensor_snapshot.h"
 #include "gait_estimator.h"
 
@@ -136,6 +137,22 @@ static bool test_standing_never_locks(void) {
 					f.gait.right_event_flags == 0U,
 					"standing must not create events");
 		TEST_ASSERT(estimate_is_finite(&f.gait), "standing finite output");
+		TEST_ASSERT((f.gait.valid_flags & EXO_GAIT_VALID_CONFIDENCE) != 0U &&
+		            f.gait.confidence_01 == 0.0f, "standing has real zero confidence");
+		const exo_ble_wire_gait_status_t status = {
+		    .estimator_id = EXO_BLE_GAIT_ESTIMATOR_HIP_EVENT_TBE,
+		    .estimator_state = (exo_ble_wire_gait_state_t)f.gait.state,
+		    .left_phase_x10000 = EXO_BLE_GAIT_FIXED_INVALID,
+		    .right_phase_x10000 = EXO_BLE_GAIT_FIXED_INVALID,
+		    .cadence_x100 = EXO_BLE_GAIT_FIXED_INVALID,
+		    .confidence_x10000 = (uint16_t)(f.gait.confidence_01 * 10000),
+		};
+		uint8_t frame[20];
+		size_t length;
+		TEST_ASSERT(exo_ble_protocol_encode_gait_status(1, &status, frame,
+		            sizeof(frame), &length) && length == 20 && frame[1] == 0x86 &&
+		            frame[16] == 0 && frame[17] == 0,
+		            "acquiring/standing GET_GAIT must return data, not INTERNAL_ERROR");
 	}
 	TEST_ASSERT(f.gait.state == EXO_GAIT_STATE_STANDING,
 				"standing timeout must enter STANDING");
@@ -235,11 +252,11 @@ static bool test_same_phase_is_downweighted(void) {
 	return true;
 }
 
-static bool test_period_jump_breaks_stable_vote(void) {
+static bool test_period_jump_preserves_evidence(void) {
 	replay_fixture_t f;
 	TEST_ASSERT(fixture_init(&f), "fixture init");
 	bool locked_before_jump = false;
-	bool saw_unstable_and_reset = false;
+	bool saw_unstable_with_evidence = false;
 	for (uint32_t i = 1U; i <= 850U; ++i) {
 		const float time_s = (float)i * 0.01f;
 		const float cycle = time_s < 5.0f
@@ -257,15 +274,16 @@ static bool test_period_jump_breaks_stable_vote(void) {
 		if (time_s < 5.0f && f.gait.valid) {
 			locked_before_jump = true;
 		}
-		if ((f.gait.quality_flags & EXO_GAIT_QUALITY_PERIOD_UNSTABLE) != 0U &&
-			(f.estimator.left.accepted_period_count == 0U ||
-			 f.estimator.right.accepted_period_count == 0U)) {
-			saw_unstable_and_reset = true;
+		if (time_s>5.0f &&
+            (f.gait.side[0].prediction_error>.05f || f.gait.side[1].prediction_error>.05f) &&
+			(f.estimator.left.accepted_period_count >= 2U &&
+			 f.estimator.right.accepted_period_count >= 2U)) {
+			saw_unstable_with_evidence = true;
 		}
 	}
 	TEST_ASSERT(locked_before_jump, "baseline must lock before speed change");
-	TEST_ASSERT(saw_unstable_and_reset,
-				"large period jump must clear at least one stable-period vote");
+	TEST_ASSERT(saw_unstable_with_evidence,
+                "plausible cadence change must not erase acquired evidence");
 	return true;
 }
 
@@ -302,8 +320,9 @@ static bool test_skew_single_side_and_coordinate_reset(void) {
 	TEST_ASSERT(replay_tick(&f, (int64_t)source_us + 500, &left, &right),
 				"single-side fault tick");
 	TEST_ASSERT(f.gait.state == EXO_GAIT_STATE_DEGRADED && !f.gait.valid &&
-				f.gait.valid_flags == EXO_GAIT_VALID_NONE,
-				"missing one side must enter DEGRADED without stale phase");
+				(f.gait.valid_flags & EXO_GAIT_VALID_LEFT_PHASE) != 0U &&
+                (f.gait.valid_flags & (EXO_GAIT_VALID_RIGHT_PHASE | EXO_GAIT_VALID_RIGHT_CONFIDENCE)) == 0U,
+				"missing right input preserves healthy left phase but never bilateral readiness");
 
 	/* 恢复右侧，同时改变左侧软件零位来源；builder应只推进一次reset_epoch。 */
 	const uint32_t epoch_before = f.sensors.reset_epoch;
@@ -378,6 +397,31 @@ static bool test_protocol_extension_vectors(void) {
 				1U, &gait, frame, sizeof(frame), &frame_len) &&
 				frame_len == EXO_BLE_PROTOCOL_MAX_FRAME_SIZE,
 				"GAIT 16-byte payload vector");
+	exo_ble_wire_gait_status_t independent = gait;
+	independent.phase_origin = EXO_BLE_GAIT_ORIGIN_INITIAL_CONTACT_ESTIMATE;
+	independent.quality_flags = EXO_GAIT_QUALITY_CONTACT_INFERRED;
+	TEST_ASSERT(exo_ble_protocol_encode_gait_status(1, &independent, frame,
+	            sizeof(frame), &frame_len) && frame[7] == 3 && (frame[9] & 0x80),
+	            "estimated contact origin and quality survive wire encoding");
+	independent.confidence_x10000 = 10000U;
+	TEST_ASSERT(exo_ble_protocol_encode_gait_status(1, &independent, frame,
+	            sizeof(frame), &frame_len), "confidence independent of absent phase");
+	independent.confidence_x10000 = 10001U;
+	TEST_ASSERT(!exo_ble_protocol_encode_gait_status(1, &independent, frame,
+	            sizeof(frame), &frame_len), "out-of-range confidence rejected");
+	independent.confidence_x10000 = 0U;
+	independent.gait_flags = EXO_BLE_GAIT_FLAG_OVERALL_VALID;
+	TEST_ASSERT(!exo_ble_protocol_encode_gait_status(1, &independent, frame,
+	            sizeof(frame), &frame_len), "confidence must not bypass phase validity");
+	for (unsigned rate = 5; rate <= 20; rate *= 2) {
+	    for (unsigned mask = 1; mask <= 0x7f; mask++) {
+	        unsigned channels = 0;
+	        for (unsigned bits = mask; bits; bits >>= 1) channels += bits & 1;
+	        const unsigned gap = exo_ble_telemetry_gap_ms((uint8_t)rate, (uint16_t)mask);
+	        TEST_ASSERT(gap >= 1 && gap <= 10 && 5 + (channels - 1) * gap < 1000 / rate,
+	                    "every supported telemetry mask fits its sampling period");
+	    }
+	}
 
 	const exo_ble_wire_assist_config_t assist = {
 		.schema_version = 1U,
@@ -432,8 +476,8 @@ int main(void) {
 		 test_duplicate_source_is_not_refiltered},
 		{"normal_antiphase_locks", test_normal_antiphase_locks},
 		{"same_phase_is_downweighted", test_same_phase_is_downweighted},
-		{"period_jump_breaks_stable_vote",
-		 test_period_jump_breaks_stable_vote},
+		{"period_jump_preserves_evidence",
+		 test_period_jump_preserves_evidence},
 		{"skew_single_side_and_coordinate_reset",
 		 test_skew_single_side_and_coordinate_reset},
 		{"missing_source_no_reset_storm",

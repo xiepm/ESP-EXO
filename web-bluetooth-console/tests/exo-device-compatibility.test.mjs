@@ -147,3 +147,15 @@ test("0.10.4 requires direction teaching; older read-only calibration stays comp
   assert.match(missing.blockingIssues.join("；"), /前抬正方向标定/);
   assert.equal(assessDeviceCompatibility(makeInfo([0, 10, 3], {capabilities: 0x037f})).accepted, true);
 });
+
+test('0.11.29 release is accepted with required capabilities; future versions remain blocked',()=>{
+ assert.equal(assessDeviceCompatibility(makeInfo([0,11,29],{capabilities:0xff7f})).accepted,true);
+ assert.equal(assessDeviceCompatibility(makeInfo([0,11,49],{capabilities:0xff7f})).accepted,false);
+});
+
+test('0.11.33 accepts the released product identity and retains capability checks',()=>{
+  const info=makeInfo([0,11,33],{capabilities:0xff7f});
+  assert.equal(assessDeviceCompatibility(info).accepted,true);
+  assert.equal(assessDeviceCompatibility({...info,capabilities:0}).accepted,false);
+  assert.equal(assessDeviceCompatibility({...info,firmware:[0,11,49]}).accepted,false);
+});

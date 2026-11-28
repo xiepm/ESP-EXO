@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "scope": "hardware_only",
+  "status": "PROVISIONAL_NOT_HARDWARE_CALIBRATED",
+  "hardware_id": null,
+  "evidence": [],
+  "measured": {},
+  "provisional": {
+    "source": "UNVALIDATED_INITIAL_ASSUMPTION",
+    "status": "PROVISIONAL_NOT_HARDWARE_CALIBRATED",
+    "description": "Compatibility/development limits only; not measured sensor characteristics.",
+    "max_feedback_age_us": 50000,
+    "max_sample_gap_us": 50000,
+    "velocity_filter_tau_s": 0.03,
+    "angle_noise_sigma_deg": null,
+    "diff_velocity_noise_sigma_deg_s": null,
+    "motor_velocity_noise_sigma_deg_s": null,
+    "velocity_bias_deg_s": null,
+    "velocity_agreement_p95_deg_s": null,
+    "motor_velocity_delay_s": null,
+    "alignment_error_s": null,
+    "reversal_response_delay_s": null
+  },
+  "deployment_validated": false
+}

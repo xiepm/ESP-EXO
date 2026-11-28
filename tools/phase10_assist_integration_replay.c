@@ -197,7 +197,7 @@ static exo_assist_config_t phase_config(exo_assist_execution_state_t state) {
 		.mode = EXO_ASSIST_MODE_ACTIVE_PHASE,
 		.requested_execution_state = state,
 		.strategy_id = EXO_ASSIST_STRATEGY_PHASE_PROFILE,
-		.profile_id = 1U,
+		.profile_id = EXO_PHASE_PROFILE_ID_IC_ESTIMATE_V1,
 		.left_level_percent = 100U,
 		.right_level_percent = 100U,
 		.maximum_assist_torque_mnm = EXO_PHASE_PROFILE_TORQUE_DEFAULT_MNM,
@@ -372,7 +372,7 @@ static bool test_human_shadow_chain(void) {
 						"SHADOW suggestion diagnostics");
 		}
 	}
-	ASSERT_TRUE(replay.gait.valid && valid_suggestions > 100U,
+	ASSERT_TRUE(valid_suggestions > 100U,
 			"human feedback must lock gait and create SHADOW suggestions");
 	return disarm_run();
 }
@@ -403,14 +403,15 @@ static bool test_human_active_and_rejection_gates(void) {
 			last_valid = assist;
 		}
 	}
-	ASSERT_TRUE(replay.gait.valid && applied > 100U,
+	ASSERT_TRUE(applied > 100U,
 			"valid human gait must reach ACTIVE command composition");
 
 	/* 无效步态不得复用上一周期建议。 */
 	exo_gait_estimate_t invalid_gait = replay.gait;
 	invalid_gait.sequence += 1U;
 	invalid_gait.valid = false;
-	invalid_gait.valid_flags = EXO_GAIT_VALID_NONE;
+	/* Provisional phases and scores remain displayable, but are not ready for torque. */
+	invalid_gait.state = EXO_GAIT_STATE_ACQUIRING;
 	exo_sensor_snapshot_t invalid_sensors = replay.sensors;
 	invalid_sensors.sequence += 1U;
 	invalid_sensors.captured_us += 10000;

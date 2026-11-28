@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "exo_types.h"
+#include "exo_assist_motion.h"
 
 /*
  * 阶段 9 统一传感快照
@@ -65,7 +66,11 @@ typedef enum {
  * 主动力矩或人机交互力矩。
  */
 typedef struct {
+	/* Motor-reported velocity stays raw for control limits and diagnostics. */
 	exo_joint_sample_t joint_sample;
+	/* Position-derived telemetry estimate; never replaces the raw safety input. */
+	float position_velocity_deg_s;
+	bool position_velocity_valid;
 	uint64_t source_timestamp_us;
 	uint32_t source_feedback_count;
 	uint32_t position_epoch;
@@ -111,6 +116,8 @@ typedef struct {
  */
 typedef struct {
 	exo_sensor_snapshot_config_t config;
+	exo_assist_motion_t position_motion[2];
+	bool position_motion_ready[2];
 	uint32_t next_sequence;
 	uint32_t reset_epoch;
 	int64_t last_captured_us;

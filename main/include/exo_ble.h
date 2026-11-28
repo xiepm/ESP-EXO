@@ -77,6 +77,7 @@ typedef struct {
 	uint32_t telemetry_notify_exhausted_count;
 	uint32_t telemetry_mbuf_allocation_failure_count;
 	uint32_t telemetry_submit_failure_count;
+    uint32_t telemetry_detail_incomplete_count;
 	int32_t last_telemetry_notify_error;
 } exo_ble_snapshot_t;
 

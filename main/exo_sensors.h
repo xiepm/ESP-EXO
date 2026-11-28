@@ -18,7 +18,9 @@ typedef struct {
     bool present;
     bool configured;
     bool valid;
-    int64_t timestamp_us;
+    int64_t timestamp_us; /* host burst completion, not chip conversion time */
+    int64_t read_begin_us;
+    uint32_t source_epoch; /* advances on device initialization/retry */
     uint32_t samples;
     uint32_t errors;
     uint32_t timeouts;

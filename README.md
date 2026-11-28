@@ -1,16 +1,29 @@
 # ESP-EXO
 
-## Archived version: 0.11.23 / AFO strategy 12
+## 当前版本：0.11.48（2026-11-28）
 
-This branch archives the exact 0.11.23 source and firmware flashed on 2026-11-18.
+本仓库包含 ESP32-S3 固件源码、网页蓝牙上位机、离线测试及发布说明。
 
-- [Firmware BIN, ELF, hashes, verification and known limitations](docs/firmware/FIRMWARE_0_11_23.md)
-- [USB + BLE recording instructions](docs/phase10/AFO_USB_RECORDING_0_11_23.md)
-- [Immutable candidate package](firmware/0.11.23/)
+- [0.11.48 烧录文件、ELF 与 SHA256](firmware/0.11.48/)
+- [助力柔顺处理及验证范围](docs/e-bgpo/ASSIST_SMOOTHING_0_11_48.md)
+- [实时波形断流恢复修复](docs/e-bgpo/WEB_LIVE_RECOVERY_20261128.md)
+- [网页源码、安装与操作](web-bluetooth-console/)
+- [本次上传范围和验证结果](docs/e-bgpo/GITHUB_UPLOAD_20261128.md)
 
-**Known issue:** BLE GATT connection failures remain under investigation. Real-gait assistance and sustained USB/BLE operation have not been validated. This is a development/test archive.
+网页本地运行（Node.js >=22.13.0，Chrome / Edge）：
 
-The dated material below describes older versions and their validation state; it is retained as historical documentation.
+```sh
+cd web-bluetooth-console
+npm ci
+npm run build
+npm start -- --hostname 127.0.0.1 --port 4174
+```
+
+打开 http://127.0.0.1:4174/exo 。Linux 蓝牙启动说明见网页目录的 README。
+固件基于 ESP-IDF 5.5，构建方式为 `idf.py build`。
+
+0.11.48 已烧录并完成待机读回核验；柔顺处理的人体穿戴效果及最新网页的实机断流恢复仍待复测。
+此前 0.11.23 归档保留在 `codex/archive-0.11.23` 分支。下方带日期内容为历史记录。
 
 ---
 

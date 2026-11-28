@@ -394,6 +394,7 @@ void exo_attitude_get_status(exo_attitude_status_t *status)
     if (!status) return;
     portENTER_CRITICAL(&s_lock);
     *status = s_status;
+    status->calibration_epoch = s_generation + 1U;
     status->calibration_disabled = s_calibration_disabled;
     status->mag_fusion_enabled = s_mag_fusion_enabled;
     memcpy(status->mag_offset_ut, s_mag.offset_ut, sizeof(status->mag_offset_ut));

@@ -44,6 +44,42 @@
 
 static const char *TAG = "rs01";
 
+/* RX never waits for USB/stdout. Diagnostic overflow loses only log entries,
+ * never motion feedback or its fault state. Drained by the console task. */
+#define RS01_RX_NOTICE_CAPACITY 16U
+static rs01_rx_notice_t s_rx_notices[RS01_RX_NOTICE_CAPACITY];
+static unsigned s_rx_notice_head, s_rx_notice_count;
+static uint32_t s_rx_notice_dropped;
+static portMUX_TYPE s_rx_notice_lock = portMUX_INITIALIZER_UNLOCKED;
+static void defer_rx_notice(const twai_message_t *frame, rs01_rx_event_t event,
+                            exo_actuator_id_t actuator, esp_err_t error) {
+    rs01_rx_notice_t n = {.timestamp_us=esp_timer_get_time(), .event=event,
+        .actuator=actuator, .error=error};
+    if (frame) n.frame=*frame;
+    portENTER_CRITICAL(&s_rx_notice_lock);
+    if (s_rx_notice_count < RS01_RX_NOTICE_CAPACITY) {
+        s_rx_notices[(s_rx_notice_head+s_rx_notice_count)%RS01_RX_NOTICE_CAPACITY]=n;
+        s_rx_notice_count++;
+    } else if (s_rx_notice_dropped < UINT32_MAX) s_rx_notice_dropped++;
+    portEXIT_CRITICAL(&s_rx_notice_lock);
+}
+void rs01_defer_rx_error(esp_err_t error) {
+    defer_rx_notice(NULL, RS01_RX_EVENT_NONE, EXO_ACTUATOR_COUNT, error);
+}
+bool rs01_pop_rx_notice(rs01_rx_notice_t *out, uint32_t *dropped) {
+    if (!out || !dropped) return false;
+    portENTER_CRITICAL(&s_rx_notice_lock);
+    *dropped=s_rx_notice_dropped; s_rx_notice_dropped=0;
+    bool present=s_rx_notice_count>0;
+    if (present) {
+        *out=s_rx_notices[s_rx_notice_head];
+        s_rx_notice_head=(s_rx_notice_head+1)%RS01_RX_NOTICE_CAPACITY;
+        s_rx_notice_count--;
+    }
+    portEXIT_CRITICAL(&s_rx_notice_lock);
+    return present;
+}
+
 /* 私有协议通信类型、常用寄存器及本驱动使用的帧/超时常量。 */
 enum {
 	RS01_PRIVATE_TYPE_CONTROL = 0x01,
@@ -152,10 +188,6 @@ static void set_current_can_id(exo_actuator_id_t actuator,
 /* 所有公开发送/读取 API 都用此边界拒绝 COUNT 或越界槽位。 */
 static bool actuator_is_valid(exo_actuator_id_t actuator) {
 	return (unsigned)actuator < (unsigned)EXO_ACTUATOR_COUNT;
-}
-
-static const char *actuator_name(exo_actuator_id_t actuator) {
-	return actuator == EXO_ACTUATOR_A ? "A" : "B";
 }
 
 /*
@@ -1710,9 +1742,7 @@ process_private_fault(const twai_message_t *frame,
 	if (updated_actuator != NULL) {
 		*updated_actuator = actuator;
 	}
-	ESP_LOGW(TAG, "actuator %s fault=0x%08lX warning=0x%08lX",
-			 actuator_name(actuator), (unsigned long)fault,
-			 (unsigned long)warning);
+
 	return RS01_RX_EVENT_FAULT;
 }
 
@@ -1735,16 +1765,6 @@ process_private_parameter(const twai_message_t *frame,
 		return invalid_event(actuator, updated_actuator);
 	}
 
-	const uint16_t index =
-		(uint16_t)(frame->data[0] | ((uint16_t)frame->data[1] << 8));
-	const uint32_t raw = read_u32_le(&frame->data[4]);
-	float value;
-	memcpy(&value, &raw, sizeof(value));
-	ESP_LOGI(TAG,
-			 "actuator %s parameter index=0x%04X status=%u "
-			 "raw=0x%08lX uint=%lu float=%g",
-			 actuator_name(actuator), index, response_status,
-			 (unsigned long)raw, (unsigned long)raw, (double)value);
 	if (updated_actuator != NULL) {
 		*updated_actuator = actuator;
 	}
@@ -1830,8 +1850,7 @@ static rs01_rx_event_t process_mit_fault(const twai_message_t *frame,
 	if (updated_actuator != NULL) {
 		*updated_actuator = actuator;
 	}
-	ESP_LOGW(TAG, "actuator %s MIT fault=0x%08lX", actuator_name(actuator),
-			 (unsigned long)fault);
+
 	return RS01_RX_EVENT_FAULT;
 }
 
@@ -1842,16 +1861,7 @@ process_mit_parameter(const twai_message_t *frame, exo_actuator_id_t actuator,
 	if (frame->data_length_code != RS01_FRAME_DATA_LENGTH) {
 		return invalid_event(actuator, updated_actuator);
 	}
-	const uint16_t index =
-		(uint16_t)(frame->data[0] | ((uint16_t)frame->data[1] << 8));
-	const uint32_t raw = read_u32_le(&frame->data[4]);
-	float value;
-	memcpy(&value, &raw, sizeof(value));
-	ESP_LOGI(TAG,
-			 "actuator %s MIT parameter %s index=0x%04X "
-			 "raw=0x%08lX uint=%lu float=%g",
-			 actuator_name(actuator), operation == 3U ? "read" : "write", index,
-			 (unsigned long)raw, (unsigned long)raw, (double)value);
+	(void)operation; /* Raw response retained by deferred RX diagnostics. */
 	if (updated_actuator != NULL) {
 		*updated_actuator = actuator;
 	}
@@ -1909,7 +1919,7 @@ process_standard_frame(const twai_message_t *frame,
  * updated_actuator 进入时先置 COUNT；只有能可靠识别来源时才写回 A/B，绝不按帧
  * 到达顺序或节点 ID 数值猜测左右腿。
  */
-rs01_rx_event_t rs01_process_can_frame(const twai_message_t *frame,
+static rs01_rx_event_t process_can_frame(const twai_message_t *frame,
 									   exo_actuator_id_t *updated_actuator) {
 	if (updated_actuator != NULL) {
 		*updated_actuator = EXO_ACTUATOR_COUNT;
@@ -1937,4 +1947,13 @@ rs01_rx_event_t rs01_process_can_frame(const twai_message_t *frame,
 		return process_private_frame(frame, updated_actuator);
 	}
 	return process_standard_frame(frame, updated_actuator);
+}
+
+rs01_rx_event_t rs01_process_can_frame(const twai_message_t *frame,
+                                     exo_actuator_id_t *updated_actuator) {
+    exo_actuator_id_t actuator=EXO_ACTUATOR_COUNT;
+    rs01_rx_event_t event=process_can_frame(frame,&actuator);
+    if (updated_actuator) *updated_actuator=actuator;
+    if (event!=RS01_RX_EVENT_FEEDBACK) defer_rx_notice(frame,event,actuator,ESP_OK);
+    return event;
 }

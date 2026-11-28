@@ -180,6 +180,19 @@ typedef enum {
 	RS01_RX_EVENT_INVALID,
 } rs01_rx_event_t;
 
+/* Bounded diagnostic mailbox. Producer is CAN RX; only the console consumes.
+ * Timestamp is decode time, NOT a hardware CAN arrival timestamp. */
+typedef struct {
+    int64_t timestamp_us;
+    twai_message_t frame;
+    rs01_rx_event_t event;
+    exo_actuator_id_t actuator;
+    esp_err_t error;
+} rs01_rx_notice_t;
+void rs01_defer_rx_error(esp_err_t error);
+bool rs01_pop_rx_notice(rs01_rx_notice_t *out, uint32_t *dropped);
+
+
 /* 初始化静态电机对象和发送互斥锁；除纯量程查询外，其他 API 都应在它之后调用。
  */
 esp_err_t rs01_driver_init(void);

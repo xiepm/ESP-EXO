@@ -1,3 +1,4 @@
+import {supportsUsbDiagnostics} from "./exo-telemetry-capabilities.ts";
 /** Read-only USB diagnostic protocol, separate from motion/BLE commands. */
 import { AFO_FIELDS, LEG_FIELDS } from "./exo-adaptive.ts";
 export const TRACE_FIELDS = ["id","timeUs","sequence","permitEpoch","coordinateEpoch","generation","systemState",
@@ -141,7 +142,7 @@ export class AfoUsbReader {
     const meta=frames.find(f=>f.kind==="meta"),end=frames.at(-1);
     if(!meta||end?.kind!=="end")throw new Error("USB诊断响应缺少身份或结束帧");
     if(meta.data.bootId!==this.bootId)throw new Error("USB与蓝牙启动编号不一致：设备可能重启或选错端口，请重新连接核对");
-    if(meta.data.firmware!=="0.11.23")throw new Error("USB诊断需要0.11.23固件");
+    if(!supportsUsbDiagnostics(String(meta.data.firmware)))throw new Error("当前固件未通过 USB 诊断格式兼容检查");
     if(!initial&&Number(meta.data.latest)<this.cursor)throw new Error("USB序号回退，请重新连接核对设备");
     this.identity=meta.data;this.emit("usb_identity",meta.data,meta.rawLine);
     if(!initial&&Number(meta.data.oldest)>this.cursor+1)

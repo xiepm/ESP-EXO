@@ -10,6 +10,7 @@ idf_component_register(
         # exo_v2.1 board peripherals; independent of motor feedback/control.
         "exo_sensors.c"
         "exo_attitude.c"
+        "exo_body_record.c"
         "exo_smbus.c"
         "exo_board_status.c"
         "exo_board_power.c"
@@ -28,15 +29,18 @@ idf_component_register(
         "exo_adaptive_config.c"
         "exo_adaptive_safety.c"
         "exo_adaptive_runtime.c"
+        "exo_assist_diagnostic.c"
         "exo_afo_trace_wire.c"
         "exo_swing_pulse.c"
         "exo_command_composer.c"
         "exo_telemetry.c"
         "exo_control_loop.c"
+        "exo_control_health.c"
         # 产品生命周期状态机以及手机 BLE 传输/协议解析。
         "exo_system.c"
         "exo_feedback_recovery.c"
         "exo_ble_protocol.c"
+        "exo_observation_wire.c"
         "exo_ble.c"
         # 工程串口、纯参考生成器和阶段 8 通用控制链。
         "debug_console.c"
@@ -52,5 +56,24 @@ idf_component_register(
     PRIV_REQUIRES bt nvs_flash esp_driver_i2c esp_timer esp_app_format
 )
 
+# The runtime can publish shadow estimates or feed the sole product phase
+# authority, selected explicitly by EXO_PHASE_ESTIMATOR_CONTROL.
+if(CONFIG_EXO_OBSERVATION_SHADOW)
+    target_sources(${COMPONENT_LIB} PRIVATE
+        "exo_afo_observer.c" "exo_afo_aux_trace.c"
+        "exo_motion_observation.c" "exo_observation_runtime.c" "exo_phase_estimator.c" "exo_phase_control.c" "exo_phase_trace.c"
+        "exo_geometry_observer.c" "exo_event_validator.c"
+        "exo_phase_portrait.c" "exo_phase_mapping.c")
+    set_source_files_properties(exo_afo_aux_trace.c exo_afo_observer.c exo_motion_observation.c exo_observation_runtime.c exo_phase_estimator.c exo_phase_control.c exo_phase_trace.c
+        exo_geometry_observer.c exo_event_validator.c exo_phase_portrait.c
+        exo_phase_mapping.c PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
+
 # 编译期输出每个函数的栈帧预算；不能替代目标板高水位与WCET实测。
 target_compile_options(${COMPONENT_LIB} PRIVATE -fstack-usage)
+
+# Hot control code: retain finite checks and assertions; no fast-math.
+set_source_files_properties(exo_adaptive.c exo_afo.c exo_adaptive_event.c
+    exo_adaptive_profile.c exo_adaptive_safety.c gait_estimator.c
+    exo_adaptive_runtime.c exo_assist_diagnostic.c exo_telemetry.c
+    exo_control_loop.c exo_control_health.c exo_body_record.c PROPERTIES COMPILE_OPTIONS "-O2")

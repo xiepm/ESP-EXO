@@ -1,0 +1,158 @@
+{
+  "status": "OFFLINE_PUBLIC_DATA_ONLY",
+  "model_sha256": "88af53b702a7bb876e4cc54944369e0ce023ce941d002ebc97e40bc0fc315670",
+  "complete_subject_count": 34,
+  "motor_vs_difference_ablation": "NOT_AVAILABLE: enc_velo is filtered position difference, not motor feedback",
+  "contralateral_false_correction_ablation": "NOT_ENABLED: diagnostic support only pending asymmetry validation",
+  "event_reference": "Offline encoder peaks, not independent foot-contact events",
+  "event_match_tolerance_s": {
+    "value": 0.1,
+    "source": "UNVALIDATED_INITIAL_ASSUMPTION"
+  },
+  "groups": {
+    "train/LG/G1_legacy": {
+      "common_mae_cycle": 0.05876687244464906,
+      "common_rmse_cycle": 0.08819306438260699,
+      "common_p95_cycle": 0.17040960521353704,
+      "coverage": 0.9825812725286627
+    },
+    "train/LG/G2_portrait_M0": {
+      "common_mae_cycle": 0.07089633112277861,
+      "common_rmse_cycle": 0.08530342235833106,
+      "common_p95_cycle": 0.15345058524223146,
+      "coverage": 0.8557649557596527
+    },
+    "train/LG/G3_event_M0": {
+      "common_mae_cycle": 0.07117300180937952,
+      "common_rmse_cycle": 0.08601346460844925,
+      "common_p95_cycle": 0.15618837467833585,
+      "coverage": 0.8557649557596527
+    },
+    "train/LG/G4_event_selected_map": {
+      "common_mae_cycle": 0.07117300180937952,
+      "common_rmse_cycle": 0.08601346460844925,
+      "common_p95_cycle": 0.15618837467833585,
+      "coverage": 0.8557649557596527
+    },
+    "train/OTHER/G1_legacy": {
+      "common_mae_cycle": 0.06861782345109643,
+      "common_rmse_cycle": 0.11253863949862072,
+      "common_p95_cycle": 0.2599632508962849,
+      "coverage": 0.9581950462061641
+    },
+    "train/OTHER/G2_portrait_M0": {
+      "common_mae_cycle": 0.10477679636162844,
+      "common_rmse_cycle": 0.14181138253632844,
+      "common_p95_cycle": 0.30103141528324595,
+      "coverage": 0.7637209947745107
+    },
+    "train/OTHER/G3_event_M0": {
+      "common_mae_cycle": 0.10196544630370108,
+      "common_rmse_cycle": 0.14024761582643622,
+      "common_p95_cycle": 0.3006922325859513,
+      "coverage": 0.7637446486911456
+    },
+    "train/OTHER/G4_event_selected_map": {
+      "common_mae_cycle": 0.10196544630370108,
+      "common_rmse_cycle": 0.14024761582643622,
+      "common_p95_cycle": 0.3006922325859513,
+      "coverage": 0.7637446486911456
+    },
+    "validation/LG/G1_legacy": {
+      "common_mae_cycle": 0.039918968254059065,
+      "common_rmse_cycle": 0.05256320335221605,
+      "common_p95_cycle": 0.08563638074600541,
+      "coverage": 0.9805491357273848
+    },
+    "validation/LG/G2_portrait_M0": {
+      "common_mae_cycle": 0.06986161773274778,
+      "common_rmse_cycle": 0.08414067376987656,
+      "common_p95_cycle": 0.15782029450909446,
+      "coverage": 0.9050788330348745
+    },
+    "validation/LG/G3_event_M0": {
+      "common_mae_cycle": 0.07117339400637035,
+      "common_rmse_cycle": 0.08555252539388489,
+      "common_p95_cycle": 0.1601904858110422,
+      "coverage": 0.9050788330348745
+    },
+    "validation/LG/G4_event_selected_map": {
+      "common_mae_cycle": 0.07117339400637035,
+      "common_rmse_cycle": 0.08555252539388489,
+      "common_p95_cycle": 0.1601904858110422,
+      "coverage": 0.9050788330348745
+    },
+    "validation/OTHER/G1_legacy": {
+      "common_mae_cycle": 0.05630810787398793,
+      "common_rmse_cycle": 0.10081014039178923,
+      "common_p95_cycle": 0.21565136625467213,
+      "coverage": 0.9709007582571297
+    },
+    "validation/OTHER/G2_portrait_M0": {
+      "common_mae_cycle": 0.09140497231208947,
+      "common_rmse_cycle": 0.1281074492727756,
+      "common_p95_cycle": 0.2764648548479936,
+      "coverage": 0.764836302766089
+    },
+    "validation/OTHER/G3_event_M0": {
+      "common_mae_cycle": 0.08958951677977037,
+      "common_rmse_cycle": 0.12721112311634533,
+      "common_p95_cycle": 0.27715578839713423,
+      "coverage": 0.764834471710284
+    },
+    "validation/OTHER/G4_event_selected_map": {
+      "common_mae_cycle": 0.08958951677977037,
+      "common_rmse_cycle": 0.12721112311634533,
+      "common_p95_cycle": 0.27715578839713423,
+      "coverage": 0.764834471710284
+    },
+    "test/LG/G1_legacy": {
+      "common_mae_cycle": 0.057920102405236304,
+      "common_rmse_cycle": 0.08634639546943522,
+      "common_p95_cycle": 0.15922428979371223,
+      "coverage": 0.994650547911216
+    },
+    "test/LG/G2_portrait_M0": {
+      "common_mae_cycle": 0.07037332386045797,
+      "common_rmse_cycle": 0.08396189575025045,
+      "common_p95_cycle": 0.15058526311178855,
+      "coverage": 0.8514238562636965
+    },
+    "test/LG/G3_event_M0": {
+      "common_mae_cycle": 0.07131051678223428,
+      "common_rmse_cycle": 0.08506423403530874,
+      "common_p95_cycle": 0.15294815074053109,
+      "coverage": 0.8514238562636965
+    },
+    "test/LG/G4_event_selected_map": {
+      "common_mae_cycle": 0.07131051678223428,
+      "common_rmse_cycle": 0.08506423403530874,
+      "common_p95_cycle": 0.15294815074053109,
+      "coverage": 0.8514238562636965
+    },
+    "test/OTHER/G1_legacy": {
+      "common_mae_cycle": 0.07014129936805505,
+      "common_rmse_cycle": 0.12323955521156486,
+      "common_p95_cycle": 0.2994192368259855,
+      "coverage": 0.9658240643073689
+    },
+    "test/OTHER/G2_portrait_M0": {
+      "common_mae_cycle": 0.09879125052990163,
+      "common_rmse_cycle": 0.13377168719637192,
+      "common_p95_cycle": 0.290297610867222,
+      "coverage": 0.7283960225526959
+    },
+    "test/OTHER/G3_event_M0": {
+      "common_mae_cycle": 0.09388724097191163,
+      "common_rmse_cycle": 0.1309728802950428,
+      "common_p95_cycle": 0.28885999746223684,
+      "coverage": 0.7284238169298934
+    },
+    "test/OTHER/G4_event_selected_map": {
+      "common_mae_cycle": 0.09388724097191163,
+      "common_rmse_cycle": 0.1309728802950428,
+      "common_p95_cycle": 0.28885999746223684,
+      "coverage": 0.7284238169298934
+    }
+  }
+}

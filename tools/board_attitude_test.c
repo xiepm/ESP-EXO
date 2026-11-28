@@ -95,6 +95,25 @@ static void test_yaw_and_acceleration_gate(void)
     CHECK(status().accel_used);
 }
 
+/* Independent 100 Hz single-axis rotations; magnetic correction is disabled.
+ * X/Y also exercise changing gravity, Z exercises gyro-only heading. */
+static void test_three_axis_rotations(void)
+{
+    for (int axis=0; axis<3; ++axis) {
+        setup(); settle();
+        sample.qmi.value[3+axis] = bias[axis] + 30.0f;
+        for (int i=1; i<=100; ++i) {
+            float angles[3]={0}, unused[3]; angles[axis]=0.3f*i;
+            pose(angles[0],angles[1],angles[2],sample.qmi.value,unused);
+            tick();
+        }
+        exo_attitude_status_t s=status();
+        const float angles[]={s.roll_deg,s.pitch_deg,s.yaw_deg};
+        CHECK(s.valid && !s.mag_fused);
+        for(int k=0;k<3;++k) NEAR(angles[k],k==axis?30.0f:0.0f,0.3f);
+    }
+}
+
 static void test_acceleration_correction_sign(void)
 {
     setup(); settle();
@@ -411,6 +430,7 @@ int main(void)
 {
     test_tilt_and_bias();
     test_yaw_and_acceleration_gate();
+    test_three_axis_rotations();
     test_acceleration_correction_sign();
     test_time_and_invalid_input();
     test_moving_calibration();

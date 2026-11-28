@@ -1,0 +1,16 @@
+{
+  "pass": true,
+  "hardware": false,
+  "checks": [
+    "C-generated wire fixture",
+    "15-page bilateral snapshot",
+    "invalid geometry preserved",
+    "u64 event ID",
+    "mixed token rejected",
+    "disabled/waiting/old firmware",
+    "disconnect reset",
+    "desktop/mobile",
+    "read only"
+  ],
+  "requests": 148
+}

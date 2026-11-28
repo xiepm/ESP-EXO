@@ -1,0 +1,943 @@
+{
+  "schema": 1,
+  "scope": "public_human_motion_only",
+  "source": "PUBLIC_DATA_STATISTIC",
+  "status": "OFFLINE_ONLY",
+  "not_hardware_calibration": true,
+  "origin_offset_cycle": [
+    0.06757450425605432,
+    0.06600233775920877
+  ],
+  "selected_node_count": 0,
+  "selected_lut": null,
+  "selected_support": null,
+  "candidate_support": {
+    "0": null,
+    "17": [
+      [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    ],
+    "33": [
+      [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    ]
+  },
+  "validation_own_valid_samples": {
+    "0": 434312,
+    "17": 299823,
+    "33": 323273
+  },
+  "candidates": {
+    "0": null,
+    "17": [
+      [
+        0.0,
+        0.03861788617886158,
+        0.08244680851063857,
+        0.12740384615384606,
+        0.17941176470588208,
+        0.26340901753359675,
+        0.35079755859875866,
+        0.4292902066486955,
+        0.5,
+        0.5625,
+        0.625,
+        0.7548543689320533,
+        0.7905454245699006,
+        0.8428482757492914,
+        0.9029324831645953,
+        0.9538834951456315,
+        1.0
+      ],
+      [
+        0.0,
+        0.03631284916200955,
+        0.07894736842105379,
+        0.12771739130434762,
+        0.18069306930692944,
+        0.2601773197710764,
+        0.35783298826777016,
+        0.4343370445344131,
+        0.5,
+        0.5625,
+        0.625,
+        0.6875,
+        0.787117405207857,
+        0.8394052436696832,
+        0.8989872854585931,
+        0.9509358551553952,
+        1.0
+      ]
+    ],
+    "33": [
+      [
+        0.0,
+        0.017499999999999877,
+        0.0406698564593288,
+        0.06106624223929402,
+        0.08201058201058037,
+        0.10460088290635433,
+        0.12566844919786005,
+        0.1514334281002948,
+        0.1752336448598127,
+        0.21462264150943297,
+        0.26541346817319195,
+        0.3182914572864307,
+        0.3534363240245595,
+        0.3920228757109393,
+        0.4331560215194036,
+        0.461081441922564,
+        0.5,
+        0.53125,
+        0.5625,
+        0.59375,
+        0.625,
+        0.65625,
+        0.7543281788132913,
+        0.7694239551300699,
+        0.7878331218274093,
+        0.8136933782180259,
+        0.8442182266878178,
+        0.8738095238095234,
+        0.9025333804934115,
+        0.931603773584906,
+        0.9568511040815415,
+        0.980402835408021,
+        1.0
+      ],
+      [
+        0.0,
+        0.01674641148324041,
+        0.03787878787878873,
+        0.0568181818181816,
+        0.07673267326732702,
+        0.10156249999999817,
+        0.12801932367149632,
+        0.15404040404040448,
+        0.1788749720420486,
+        0.20951707730067154,
+        0.26380828497098197,
+        0.3219195279643454,
+        0.361091929331738,
+        0.40068319838056643,
+        0.43680677346488617,
+        0.46514326308311604,
+        0.5,
+        0.53125,
+        0.5625,
+        0.59375,
+        0.625,
+        0.65625,
+        0.7498983702627156,
+        0.7653424013494046,
+        0.7841283191157041,
+        0.8101260060933649,
+        0.8405392113028701,
+        0.8692850310856032,
+        0.8981171554808722,
+        0.9274374481783156,
+        0.9533133351513495,
+        0.9776689790656264,
+        1.0
+      ]
+    ]
+  },
+  "validation_subject_balanced_MAE_cycle": {
+    "0": 0.0692625823393179,
+    "17": 0.059637398731404966,
+    "33": 0.059304695531199283
+  },
+  "validation_common_samples": {
+    "0": 299823,
+    "17": 299823,
+    "33": 299823
+  },
+  "rule": {
+    "source": "UNVALIDATED_INITIAL_ASSUMPTION",
+    "candidate_node_counts": [
+      17,
+      33
+    ],
+    "minimum_validation_mae_gain_cycle": 0.005,
+    "minimum_coverage_fraction_of_M0": 0.9,
+    "max_bin_target_p95_p05_cycle": 0.25,
+    "fit_cohort": "LG",
+    "validation_score": "mean_of_subject_MAE_on_common_valid_samples",
+    "test_use": "final_evaluation_only; never refit from test outcomes"
+  },
+  "bin_quality": {
+    "17": [
+      [
+        {
+          "node": 0.0,
+          "n": 10939,
+          "target_p95_p05": 0.07254029859092716,
+          "ambiguous": false
+        },
+        {
+          "node": 0.0625,
+          "n": 30339,
+          "target_p95_p05": 0.0740527878207108,
+          "ambiguous": false
+        },
+        {
+          "node": 0.125,
+          "n": 24507,
+          "target_p95_p05": 0.10393740856179265,
+          "ambiguous": false
+        },
+        {
+          "node": 0.1875,
+          "n": 30812,
+          "target_p95_p05": 0.1628458739171455,
+          "ambiguous": false
+        },
+        {
+          "node": 0.25,
+          "n": 48412,
+          "target_p95_p05": 0.201549194707263,
+          "ambiguous": false
+        },
+        {
+          "node": 0.3125,
+          "n": 42726,
+          "target_p95_p05": 0.20792758549559712,
+          "ambiguous": false
+        },
+        {
+          "node": 0.375,
+          "n": 39947,
+          "target_p95_p05": 0.20167725915775853,
+          "ambiguous": false
+        },
+        {
+          "node": 0.4375,
+          "n": 37994,
+          "target_p95_p05": 0.22458447855573288,
+          "ambiguous": false
+        },
+        {
+          "node": 0.5,
+          "n": 44361,
+          "target_p95_p05": 0.31154162210350345,
+          "ambiguous": true
+        },
+        {
+          "node": 0.5625,
+          "n": 75947,
+          "target_p95_p05": 0.28606303008006995,
+          "ambiguous": true
+        },
+        {
+          "node": 0.625,
+          "n": 21220,
+          "target_p95_p05": 0.2924058862667472,
+          "ambiguous": true
+        },
+        {
+          "node": 0.6875,
+          "n": 16353,
+          "target_p95_p05": 0.23373925922988248,
+          "ambiguous": false
+        },
+        {
+          "node": 0.75,
+          "n": 28492,
+          "target_p95_p05": 0.10705328214191756,
+          "ambiguous": false
+        },
+        {
+          "node": 0.8125,
+          "n": 39056,
+          "target_p95_p05": 0.1110861963009987,
+          "ambiguous": false
+        },
+        {
+          "node": 0.875,
+          "n": 36226,
+          "target_p95_p05": 0.11797310801096617,
+          "ambiguous": false
+        },
+        {
+          "node": 0.9375,
+          "n": 31935,
+          "target_p95_p05": 0.10783637414608949,
+          "ambiguous": false
+        },
+        {
+          "node": 1.0,
+          "n": 9941,
+          "target_p95_p05": 0.08923329582658479,
+          "ambiguous": false
+        }
+      ],
+      [
+        {
+          "node": 0.0,
+          "n": 11461,
+          "target_p95_p05": 0.0711433313725216,
+          "ambiguous": false
+        },
+        {
+          "node": 0.0625,
+          "n": 29824,
+          "target_p95_p05": 0.07888198757763787,
+          "ambiguous": false
+        },
+        {
+          "node": 0.125,
+          "n": 25936,
+          "target_p95_p05": 0.10617959087538073,
+          "ambiguous": false
+        },
+        {
+          "node": 0.1875,
+          "n": 33775,
+          "target_p95_p05": 0.1677597466970264,
+          "ambiguous": false
+        },
+        {
+          "node": 0.25,
+          "n": 47190,
+          "target_p95_p05": 0.20422928398783927,
+          "ambiguous": false
+        },
+        {
+          "node": 0.3125,
+          "n": 43098,
+          "target_p95_p05": 0.21604233892683283,
+          "ambiguous": false
+        },
+        {
+          "node": 0.375,
+          "n": 38245,
+          "target_p95_p05": 0.21552655045954455,
+          "ambiguous": false
+        },
+        {
+          "node": 0.4375,
+          "n": 40405,
+          "target_p95_p05": 0.2410174410610153,
+          "ambiguous": false
+        },
+        {
+          "node": 0.5,
+          "n": 41699,
+          "target_p95_p05": 0.31779557492751637,
+          "ambiguous": true
+        },
+        {
+          "node": 0.5625,
+          "n": 79975,
+          "target_p95_p05": 0.28136638937971703,
+          "ambiguous": true
+        },
+        {
+          "node": 0.625,
+          "n": 23409,
+          "target_p95_p05": 0.27812713331114547,
+          "ambiguous": true
+        },
+        {
+          "node": 0.6875,
+          "n": 17709,
+          "target_p95_p05": 0.2512668749389775,
+          "ambiguous": true
+        },
+        {
+          "node": 0.75,
+          "n": 29157,
+          "target_p95_p05": 0.11127313912906744,
+          "ambiguous": false
+        },
+        {
+          "node": 0.8125,
+          "n": 37970,
+          "target_p95_p05": 0.11072532950054526,
+          "ambiguous": false
+        },
+        {
+          "node": 0.875,
+          "n": 36870,
+          "target_p95_p05": 0.11739378282099944,
+          "ambiguous": false
+        },
+        {
+          "node": 0.9375,
+          "n": 33513,
+          "target_p95_p05": 0.11196574602691012,
+          "ambiguous": false
+        },
+        {
+          "node": 1.0,
+          "n": 10479,
+          "target_p95_p05": 0.09399428989333625,
+          "ambiguous": false
+        }
+      ]
+    ],
+    "33": [
+      [
+        {
+          "node": 0.0,
+          "n": 5089,
+          "target_p95_p05": 0.07598451727216655,
+          "ambiguous": false
+        },
+        {
+          "node": 0.03125,
+          "n": 13154,
+          "target_p95_p05": 0.06103283579761959,
+          "ambiguous": false
+        },
+        {
+          "node": 0.0625,
+          "n": 16854,
+          "target_p95_p05": 0.06425262429752544,
+          "ambiguous": false
+        },
+        {
+          "node": 0.09375,
+          "n": 11986,
+          "target_p95_p05": 0.06919511167298849,
+          "ambiguous": false
+        },
+        {
+          "node": 0.125,
+          "n": 11854,
+          "target_p95_p05": 0.09340960503790632,
+          "ambiguous": false
+        },
+        {
+          "node": 0.15625,
+          "n": 14058,
+          "target_p95_p05": 0.1260160273989688,
+          "ambiguous": false
+        },
+        {
+          "node": 0.1875,
+          "n": 15056,
+          "target_p95_p05": 0.158523685061126,
+          "ambiguous": false
+        },
+        {
+          "node": 0.21875,
+          "n": 18426,
+          "target_p95_p05": 0.18742137574550016,
+          "ambiguous": false
+        },
+        {
+          "node": 0.25,
+          "n": 25743,
+          "target_p95_p05": 0.1957115021208754,
+          "ambiguous": false
+        },
+        {
+          "node": 0.28125,
+          "n": 24742,
+          "target_p95_p05": 0.20044616276030067,
+          "ambiguous": false
+        },
+        {
+          "node": 0.3125,
+          "n": 20366,
+          "target_p95_p05": 0.19713669415783447,
+          "ambiguous": false
+        },
+        {
+          "node": 0.34375,
+          "n": 21295,
+          "target_p95_p05": 0.18723106627368685,
+          "ambiguous": false
+        },
+        {
+          "node": 0.375,
+          "n": 19873,
+          "target_p95_p05": 0.1947999605126079,
+          "ambiguous": false
+        },
+        {
+          "node": 0.40625,
+          "n": 18652,
+          "target_p95_p05": 0.20545913644817998,
+          "ambiguous": false
+        },
+        {
+          "node": 0.4375,
+          "n": 19318,
+          "target_p95_p05": 0.21644050710599144,
+          "ambiguous": false
+        },
+        {
+          "node": 0.46875,
+          "n": 18083,
+          "target_p95_p05": 0.23078911113097156,
+          "ambiguous": false
+        },
+        {
+          "node": 0.5,
+          "n": 20553,
+          "target_p95_p05": 0.2857213399282067,
+          "ambiguous": true
+        },
+        {
+          "node": 0.53125,
+          "n": 34410,
+          "target_p95_p05": 0.29152857038108015,
+          "ambiguous": true
+        },
+        {
+          "node": 0.5625,
+          "n": 46980,
+          "target_p95_p05": 0.2729586426678343,
+          "ambiguous": true
+        },
+        {
+          "node": 0.59375,
+          "n": 16387,
+          "target_p95_p05": 0.2825220793672499,
+          "ambiguous": true
+        },
+        {
+          "node": 0.625,
+          "n": 10244,
+          "target_p95_p05": 0.2926984073267946,
+          "ambiguous": true
+        },
+        {
+          "node": 0.65625,
+          "n": 7843,
+          "target_p95_p05": 0.29879635333600424,
+          "ambiguous": true
+        },
+        {
+          "node": 0.6875,
+          "n": 8091,
+          "target_p95_p05": 0.231191320169845,
+          "ambiguous": false
+        },
+        {
+          "node": 0.71875,
+          "n": 9818,
+          "target_p95_p05": 0.10011036941921303,
+          "ambiguous": false
+        },
+        {
+          "node": 0.75,
+          "n": 14041,
+          "target_p95_p05": 0.09921133078974853,
+          "ambiguous": false
+        },
+        {
+          "node": 0.78125,
+          "n": 19504,
+          "target_p95_p05": 0.09788687987771894,
+          "ambiguous": false
+        },
+        {
+          "node": 0.8125,
+          "n": 19851,
+          "target_p95_p05": 0.09641594954958,
+          "ambiguous": false
+        },
+        {
+          "node": 0.84375,
+          "n": 17364,
+          "target_p95_p05": 0.10285169415437545,
+          "ambiguous": false
+        },
+        {
+          "node": 0.875,
+          "n": 17831,
+          "target_p95_p05": 0.10925128548135188,
+          "ambiguous": false
+        },
+        {
+          "node": 0.90625,
+          "n": 20025,
+          "target_p95_p05": 0.10336033624895558,
+          "ambiguous": false
+        },
+        {
+          "node": 0.9375,
+          "n": 15956,
+          "target_p95_p05": 0.10096246763945194,
+          "ambiguous": false
+        },
+        {
+          "node": 0.96875,
+          "n": 10877,
+          "target_p95_p05": 0.09580053093492602,
+          "ambiguous": false
+        },
+        {
+          "node": 1.0,
+          "n": 4883,
+          "target_p95_p05": 0.08482848478211535,
+          "ambiguous": false
+        }
+      ],
+      [
+        {
+          "node": 0.0,
+          "n": 5349,
+          "target_p95_p05": 0.0722816932975261,
+          "ambiguous": false
+        },
+        {
+          "node": 0.03125,
+          "n": 13345,
+          "target_p95_p05": 0.06252742678226099,
+          "ambiguous": false
+        },
+        {
+          "node": 0.0625,
+          "n": 16446,
+          "target_p95_p05": 0.07300275482093674,
+          "ambiguous": false
+        },
+        {
+          "node": 0.09375,
+          "n": 11646,
+          "target_p95_p05": 0.07684334709341212,
+          "ambiguous": false
+        },
+        {
+          "node": 0.125,
+          "n": 12701,
+          "target_p95_p05": 0.09502650623611747,
+          "ambiguous": false
+        },
+        {
+          "node": 0.15625,
+          "n": 15857,
+          "target_p95_p05": 0.13485471942951083,
+          "ambiguous": false
+        },
+        {
+          "node": 0.1875,
+          "n": 16834,
+          "target_p95_p05": 0.15808037724640292,
+          "ambiguous": false
+        },
+        {
+          "node": 0.21875,
+          "n": 18689,
+          "target_p95_p05": 0.1922166907514462,
+          "ambiguous": false
+        },
+        {
+          "node": 0.25,
+          "n": 24465,
+          "target_p95_p05": 0.19796956697694498,
+          "ambiguous": false
+        },
+        {
+          "node": 0.28125,
+          "n": 24902,
+          "target_p95_p05": 0.20710251546628478,
+          "ambiguous": false
+        },
+        {
+          "node": 0.3125,
+          "n": 20621,
+          "target_p95_p05": 0.20551926206656806,
+          "ambiguous": false
+        },
+        {
+          "node": 0.34375,
+          "n": 20675,
+          "target_p95_p05": 0.1966892462049992,
+          "ambiguous": false
+        },
+        {
+          "node": 0.375,
+          "n": 18764,
+          "target_p95_p05": 0.20622696690174971,
+          "ambiguous": false
+        },
+        {
+          "node": 0.40625,
+          "n": 19070,
+          "target_p95_p05": 0.2233474234709567,
+          "ambiguous": false
+        },
+        {
+          "node": 0.4375,
+          "n": 20932,
+          "target_p95_p05": 0.23519708374442527,
+          "ambiguous": false
+        },
+        {
+          "node": 0.46875,
+          "n": 18589,
+          "target_p95_p05": 0.24737980901279955,
+          "ambiguous": false
+        },
+        {
+          "node": 0.5,
+          "n": 19423,
+          "target_p95_p05": 0.29826265336159946,
+          "ambiguous": true
+        },
+        {
+          "node": 0.53125,
+          "n": 33272,
+          "target_p95_p05": 0.29803154988064173,
+          "ambiguous": true
+        },
+        {
+          "node": 0.5625,
+          "n": 50247,
+          "target_p95_p05": 0.26601699097211895,
+          "ambiguous": true
+        },
+        {
+          "node": 0.59375,
+          "n": 16874,
+          "target_p95_p05": 0.2674703057032777,
+          "ambiguous": true
+        },
+        {
+          "node": 0.625,
+          "n": 11619,
+          "target_p95_p05": 0.2777536930411914,
+          "ambiguous": true
+        },
+        {
+          "node": 0.65625,
+          "n": 8946,
+          "target_p95_p05": 0.27989163712490206,
+          "ambiguous": true
+        },
+        {
+          "node": 0.6875,
+          "n": 8672,
+          "target_p95_p05": 0.2401732816404597,
+          "ambiguous": false
+        },
+        {
+          "node": 0.71875,
+          "n": 10386,
+          "target_p95_p05": 0.12013928168689303,
+          "ambiguous": false
+        },
+        {
+          "node": 0.75,
+          "n": 14301,
+          "target_p95_p05": 0.10258688783570313,
+          "ambiguous": false
+        },
+        {
+          "node": 0.78125,
+          "n": 19398,
+          "target_p95_p05": 0.10033343640159109,
+          "ambiguous": false
+        },
+        {
+          "node": 0.8125,
+          "n": 19363,
+          "target_p95_p05": 0.09728170691728166,
+          "ambiguous": false
+        },
+        {
+          "node": 0.84375,
+          "n": 16773,
+          "target_p95_p05": 0.10056360015369048,
+          "ambiguous": false
+        },
+        {
+          "node": 0.875,
+          "n": 18286,
+          "target_p95_p05": 0.10767987835139303,
+          "ambiguous": false
+        },
+        {
+          "node": 0.90625,
+          "n": 20644,
+          "target_p95_p05": 0.10573355986027466,
+          "ambiguous": false
+        },
+        {
+          "node": 0.9375,
+          "n": 16743,
+          "target_p95_p05": 0.10596525628136044,
+          "ambiguous": false
+        },
+        {
+          "node": 0.96875,
+          "n": 11829,
+          "target_p95_p05": 0.09984776103812376,
+          "ambiguous": false
+        },
+        {
+          "node": 1.0,
+          "n": 5054,
+          "target_p95_p05": 0.09179961663214853,
+          "ambiguous": false
+        }
+      ]
+    ]
+  },
+  "split": {
+    "train": [
+      "AB02",
+      "AB03",
+      "AB07",
+      "AB08",
+      "AB09",
+      "AB10",
+      "AB12",
+      "AB14",
+      "AB16",
+      "AB17",
+      "AB18",
+      "AB19",
+      "AB20",
+      "AB23",
+      "AB25",
+      "AB28",
+      "AB29",
+      "AB30",
+      "AB31",
+      "AB33"
+    ],
+    "validation": [
+      "AB04",
+      "AB05",
+      "AB13",
+      "AB15",
+      "AB21",
+      "AB26",
+      "AB32"
+    ],
+    "test": [
+      "AB01",
+      "AB06",
+      "AB11",
+      "AB22",
+      "AB24",
+      "AB27",
+      "AB34"
+    ]
+  },
+  "source_sha256": {
+    "main/exo_phase_mapping.c": "f676df2cf67b71202ebe0542a9c68f0a1f1d9331b229454ff607a1e2ec7f0a2e",
+    "main/exo_phase_portrait.c": "f42a50d1d763454883df9d1a61d234e19c3b3bc090b2bb7fb74ca6b4f3841cdf",
+    "main/exo_event_validator.c": "c42f69ed2d60a4950f521e9be672cd7299e768c9d43a775a57d0fac9efc3609d",
+    "main/exo_geometry_observer.c": "92ff40b73c5967b515d494e00758979f8c6093869a60d6489dc8c8daf83ceb53",
+    "main/include/exo_phase_mapping.h": "3746f397f7ecb9a432595939c0e786f572f26a0dcfe068ab40a803353d9cff05",
+    "main/include/exo_phase_portrait.h": "af6d3a77147e1e71bcddfcd2763903f318568cd2356a68fd91891db1422dbd43",
+    "main/include/exo_event_validator.h": "5fff8f91be5f75b26443c42ddbec71f48561487bae514adf84f19c695fb8ee6b",
+    "main/include/exo_geometry_observer.h": "6649d1cfaf75d78c6566a1e758a0102f8d29bd85554a30275c2dba140245ac39",
+    "tools/geometry_native_bridge.c": "13a1fbced6e75f7ddf0c3c05acd06e8d7f598628a524f0341d1244db70fb484e",
+    "tools/geometry_legacy_bridge.c": "a6fba559329c098208bba7ab5dbcb2be61a72ac9274bf04805e00b8411b85ba7",
+    "main/gait_estimator.c": "3f6d2f4fcbfc9148d306afde498b9ab8ebc7e2b0a44521185b34fdb6bfa26ac4",
+    "main/include/gait_estimator.h": "51844668de3bbca9d16d5c963cbba0a38f4984d7974a9672b65bf0095d995b80"
+  },
+  "input_statistics_sha256": "0de6fc5bfe13e49bb64a26261ef5d8405173c96fe0e36d993fae38e8bff899a3"
+}

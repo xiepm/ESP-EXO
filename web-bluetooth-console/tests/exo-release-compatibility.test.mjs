@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {supportsGaussianDevice} from '../lib/exo-gaussian-tuning.ts';
+import {supportsAdaptive} from '../lib/exo-adaptive.ts';
+import {supportsAssistChain} from '../lib/exo-assist-chain.ts';
+import {supportsAssistDiagnostic} from '../lib/exo-assist-diagnostic.ts';
+import {assessDeviceCompatibility} from '../lib/exo-device-compatibility.ts';
+import {supportsAdaptiveAssistMode,supportsAdaptiveBenchActive,assistTorqueMaximumNm} from '../lib/exo-ble-protocol.ts';
+import {supportsAtomicZeroCapture,supportsPersistentCalibration} from '../lib/exo-zero-calibration.ts';
+import {gaitOriginForFirmware} from '../lib/exo-gait-convention.ts';
+import {supportsTelemetryBatch,supportsControlHealth,supportsUsbDiagnostics} from '../lib/exo-telemetry-capabilities.ts';
+import {adaptiveTrialPreset,adaptiveErrors,encodeAdaptiveConfig,parseAdaptiveConfig} from '../lib/exo-adaptive.ts';
+const source=readFileSync(new URL('../../main/exo_ble.c',import.meta.url),'utf8');
+const firmware=['MAJOR','MINOR','PATCH'].map(k=>Number(source.match(new RegExp(`EXO_FIRMWARE_VERSION_${k}\\s+(\\d+)U`))[1]));
+const info={firmware,protocolMinVersion:1,protocolMaxVersion:1,maxFrameSize:20,capabilities:0xff7f,strategyId:5,strategyVersion:16};
+test('600 degree/second config roundtrips, values above the new limit are rejected',()=>{
+ const config=adaptiveTrialPreset();
+ config.left.maximum_velocity_deg_s=config.right.maximum_velocity_deg_s=600;
+ assert.deepEqual(adaptiveErrors(config),[]);
+ const parsed=parseAdaptiveConfig(JSON.stringify(config));
+ assert.equal(encodeAdaptiveConfig(parsed).byteLength,196);
+ assert.equal(parsed.left.maximum_velocity_deg_s,600);
+ assert.equal(parsed.right.maximum_velocity_deg_s,600);
+ config.right.maximum_velocity_deg_s=600.01;
+ assert.ok(adaptiveErrors(config).length>0);
+});
+test('released firmware passes every product AFO entry gate, not just identity',()=>{
+ assert.equal(assessDeviceCompatibility(info).accepted,true);
+ assert.equal(supportsGaussianDevice(firmware),true);
+ assert.equal(supportsAdaptive(firmware,info.capabilities),true,'AFO selection must be enabled');
+ assert.equal(supportsAdaptiveAssistMode(info),true);
+ assert.equal(supportsAdaptiveBenchActive(info),true);
+ assert.equal(assistTorqueMaximumNm(5,info.capabilities,15,firmware),15);
+ assert.equal(supportsAssistChain(info),true);
+ assert.equal(supportsAssistDiagnostic(info),true);
+ assert.equal(supportsAtomicZeroCapture(info),true);
+ assert.equal(supportsPersistentCalibration(info),true);
+ assert.equal(gaitOriginForFirmware(firmware),3);
+ assert.equal(supportsTelemetryBatch(info),true);
+ assert.equal(supportsControlHealth(info),true);
+ assert.equal(supportsUsbDiagnostics(firmware.join('.')),true);
+ for(const guard of [supportsTelemetryBatch,supportsControlHealth])assert.equal(guard({firmware:[0,11,49]}),false);
+ assert.equal(supportsUsbDiagnostics('0.11.49'),false);
+ assert.equal(supportsAdaptive(firmware,0),false);
+ assert.equal(supportsAdaptive([0,11,49],info.capabilities),false);
+});
+
+ test('velocity provenance distinguishes conditioned telemetry from legacy raw feedback',async()=>{
+  const {telemetryVelocitySource}=await import('../lib/exo-telemetry-capabilities.ts');
+  assert.equal(telemetryVelocitySource([0,11,38]),'position_estimate');
+  assert.equal(telemetryVelocitySource([0,11,39]),'position_estimate');
+  assert.equal(telemetryVelocitySource('0.11.37'),'motor_reported');
+  assert.equal(telemetryVelocitySource([0,11,49]),'unknown');
+  assert.equal(telemetryVelocitySource(),'unknown');
+ });

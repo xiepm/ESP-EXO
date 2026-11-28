@@ -2,10 +2,12 @@
 #include <math.h>
 #include <string.h>
 void exo_adaptive_event_reset(exo_adaptive_event_t *s) { memset(s,0,sizeof(*s)); }
-/* Walking phase is observed from displacement on the current half-cycle.
- * The AFO remains a cadence/waveform observer; its harmonic fit is not proof
- * that a non-sinusoidal hip has stopped. Two measured ipsilateral intervals
- * and a full excursion are required. No extrapolated phase can drive torque.
+/* Walking reference phase is observed from measured displacement. The engine
+ * retains this reference for legacy/bench replay and readiness diagnostics.
+ * Product walking overrides torque timing with the shared IC estimate. One full
+ * ipsilateral interval admits limited acquisition assistance; two admit full
+ * ramp-up. "locked" means reference available, not full-strength permission.
+ * Harmonic residual is not proof that a non-sinusoidal hip has stopped.
  * 0=max flexion, .5=min flexion; existing Gaussian peaks remain .25/.75.
  * Peak/trough confirmation uses angular hysteresis, not noisy velocity zeros.
  * Bench/trial event tracking below is deliberately unchanged. */
@@ -22,6 +24,11 @@ void exo_adaptive_walking_event_update(exo_adaptive_event_t *s,
     s->previous_angle_deg=q;
     s->filtered_velocity+=dt/(c->velocity_filter_tau_s+dt)*
         (derivative-s->filtered_velocity);
+    /* Phase direction must follow measured motion without waiting for the
+     * 5-degree peak-confirmation hysteresis. Keep that hysteresis for cadence
+     * events only; otherwise extension assistance starts late after reversal. */
+    if(s->filtered_velocity>c->event_velocity_deg_s)s->phase_trend=1;
+    else if(s->filtered_velocity < -c->event_velocity_deg_s)s->phase_trend=-1;
     s->low_deg=fminf(s->low_deg,q);
     if(q>=s->peak_deg){s->peak_deg=q;s->peak_us=now;}
     if(s->trend!=1&&q-s->low_deg>=c->event_excursion_deg&&
@@ -76,17 +83,17 @@ void exo_adaptive_walking_event_update(exo_adaptive_event_t *s,
     float span=s->last_peak_deg-s->last_low_deg;
     float age=s->last_event_us>0?(float)(now-s->last_event_us)*1e-6f:1000;
     s->lock_reasons=0;
-    if(s->intervals<2U)s->lock_reasons|=EXO_ADAPTIVE_LOCK_INTERVALS;
+    if(s->intervals<1U)s->lock_reasons|=EXO_ADAPTIVE_LOCK_INTERVALS;
     if(s->period_s<=0||age>1.6f*s->period_s)s->lock_reasons|=EXO_ADAPTIVE_LOCK_EVENT_AGE;
     if(span<c->event_excursion_deg)s->lock_reasons|=EXO_ADAPTIVE_LOCK_PHASE_ERROR;
     s->phase_before=s->phase_after;
     if(span>=c->event_excursion_deg) {
         float x=fmaxf(-1,fminf(1,2*(q-s->last_low_deg)/span-1));
         float half=acosf(x)/(2*EXO_ADAPTIVE_PI);
-        s->phase_after=s->trend==1?1-half:half;
+        s->phase_after=s->phase_trend==1?1-half:half;
         if(s->phase_after>=1)s->phase_after=0;
     }
-    s->locked=s->lock_reasons==0;s->confidence=s->locked?1:0;
+    s->locked=s->lock_reasons==0;s->confidence=s->locked?(s->intervals>=2U?1.0f:.5f):0;
     s->lock_intervals=s->intervals;s->lock_event_age_s=age;
     /* Harmonic phase/frequency errors belong to the AFO diagnostic, not this
      * directly measured phase. Never report fabricated agreement with AFO. */

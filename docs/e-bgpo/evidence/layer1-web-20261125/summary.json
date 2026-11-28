@@ -1,0 +1,33 @@
+{
+  "hardware_tested": false,
+  "flashed": false,
+  "web_tests": 270,
+  "latest_observation_tests": 5,
+  "browser": "Chromium with simulated BLE and C-generated wire frames",
+  "native_cases": [
+    "observation_wire",
+    "geometry_modules",
+    "layer1",
+    "layer1_compact",
+    "shadow_commands"
+  ],
+  "firmware_builds": [
+    "shadow",
+    "baseline"
+  ],
+  "sha256": {
+    "main/exo_observation_wire.c": "fee85ccca9c22072b11c0f57f40520c9a6c1781dffa105799a93e72336a21b4b",
+    "main/include/exo_observation_wire.h": "a5d3f0eb433cbb9952837d19f92ef6f545ab6c6e07b0ddf55b81c88d6ca19c2e",
+    "main/exo_ble_protocol.c": "5fb2478db6b451e99f63a5ce77bcebce2b1f04bce6ad6d33247ac8387d620ab4",
+    "main/include/exo_ble_protocol.h": "440e4b8d2b2e749d8415415b48398037faf666445cc9443502b487a19ec93f7b",
+    "main/exo_ble.c": "838c1a5846f783122a16154dfe8fa9396e8779c7694a6b55f62311972d9c0626",
+    "web-bluetooth-console/lib/exo-motion-observation.ts": "c970887d638d88d9b505937d5ba408d0e3158d424ba02094b8fd77e4a712bd31",
+    "web-bluetooth-console/lib/exo-ble-protocol.ts": "12c00db11307743d2ae1ec9d8cf152d5d811c6d1d01e2c1abfd4db415978a8d9",
+    "web-bluetooth-console/app/exo/motion-observation-panel.tsx": "8a9f08cdf35495fa463c4dc11dde53e00ce944834e9add4fe66598ad9aea887a",
+    "web-bluetooth-console/app/exo/page.tsx": "11a65a1d721a83a2a6405b7400a9c0ba84c7030073a054373ac27bbce6bb9755",
+    "web-bluetooth-console/app/globals.css": "157c0ae139c64f42cf244a4494a5d6665d65feab7ec3273d6fdb9a50db561a42",
+    "tools/observation_wire_test.c": "01065c9738d527be18f1b39d4a4760e1a76476d7ef2963f28068338f842641a3",
+    "tools/test_motion_observation_browser.mjs": "525b8263ba6d08898730c34abdfbb5a3beec0d13104486e8dede50cfe7ad29c2",
+    "web-bluetooth-console/tests/fixtures/motion-observation-v1.json": "299bd3b70ea32e4dd47d8aa7aac47a856095e20f28c9dcad93d22871ac4d621a"
+  }
+}

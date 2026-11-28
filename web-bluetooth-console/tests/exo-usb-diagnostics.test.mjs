@@ -47,7 +47,13 @@ test('firmware 0.11.23 retains strategy12 and rejects a wrong strategy or unknow
  const identity={firmware:[0,11,23],capabilities:0xff7f,strategyId:5,strategyVersion:12,offBodyBench:false};
  assert.equal(supportsAdaptiveBenchActive(identity),true);
  assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:11}),false);
- assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,24]}),false);
+ assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,29]}),false);
+});
+test('0.11.24 continuous AFO requires strategy13 and rejects the archived strategy identity',()=>{
+ const identity={firmware:[0,11,24],capabilities:0xff7f,strategyId:5,strategyVersion:13,offBodyBench:false};
+ assert.equal(supportsAdaptiveBenchActive(identity),true);
+ assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:12}),false);
+ assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,29]}),false);
 });
 function fakePort(respond) {
  let stream,closed=false;const writes=[],signals=[];
@@ -110,4 +116,21 @@ test('diagnostic capacity ends capture visibly without overwriting earlier evide
  for(let i=0;i<=MAX_DIAGNOSTIC_ROWS;i++)r.acceptDiagnostic({type:'usb_trace',bootId:42,hostTime:'test',data:{id:i,side:0}});
  assert.equal(r.meta.diagnosticCount,MAX_DIAGNOSTIC_ROWS);assert.ok(r.meta.endedAt);
  assert.match(r.meta.endReason,/120000/);assert.equal(r.diagnostics()[0].data.id,0);
+});
+
+test('0.11.25 staged startup requires strategy14 and preserves USB schema1',async()=>{
+ const identity={firmware:[0,11,25],capabilities:0xff7f,strategyId:5,strategyVersion:14,offBodyBench:false};
+ assert.equal(supportsAdaptiveBenchActive(identity),true);
+ for(const strategyVersion of [12,13,15])assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion}),false);
+ const mock=fakePort(()=>[meta().replace('0.11.23','0.11.25'),'AFOEND,1,600,600,0'].join('\n'));
+ const reader=new AfoUsbReader(mock.port,42,()=>{},()=>{});
+ await reader.connect();await reader.disconnect();
+ assert.equal(mock.closed,true);
+});
+
+test('0.11.27 BLE repair keeps USB schema1 readable',async()=>{
+ const mock=fakePort(()=>[meta().replace('0.11.23','0.11.27'),'AFOEND,1,600,600,0'].join('\n'));
+ const reader=new AfoUsbReader(mock.port,42,()=>{},()=>{});
+ try {await reader.connect();} finally {await reader.disconnect();}
+ assert.equal(mock.closed,true);
 });

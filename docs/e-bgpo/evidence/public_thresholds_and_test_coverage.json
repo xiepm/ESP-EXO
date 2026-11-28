@@ -1,0 +1,241 @@
+{
+  "schema": 1,
+  "scope": "public_human_motion_only",
+  "source": "PUBLIC_DATA_STATISTIC",
+  "complete_corpus": true,
+  "population": "LG complete cycles under declared offline segmentation assumptions",
+  "selection_rule": "train empirical quantiles .01/.99; independent coverage reported on validation/test",
+  "hardware_calibration_file": "config/e-bgpo/hardware_calibration.json",
+  "sides": {
+    "left": {
+      "period_s": {
+        "low": 0.7822500000000006,
+        "high": 1.4500000000000028,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/period_s",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "rom_deg": {
+        "low": 30.7707152524844,
+        "high": 66.02969317583373,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/rom_deg",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "flex_reversal_50ms_deg": {
+        "low": 0.022746424466097183,
+        "high": 4.7318480682858155,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/flex_reversal_50ms_deg",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "portrait_radius": {
+        "low": 0.11034997272325224,
+        "high": 2.554583340339265,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/portrait_radius",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "trajectory_step_distance": {
+        "low": 0.004485979287309693,
+        "high": 0.5068696790676448,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/trajectory_step_distance",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "trajectory_reference_distance": {
+        "low": 0.0021575227836429568,
+        "high": 0.8806390825550084,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/trajectory_reference_distance",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "relative_period_difference": {
+        "low": 0.0,
+        "high": 0.46153846153845773,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/left/LG/distributions/relative_period_difference",
+        "hardware_validated": false,
+        "wear_validated": false
+      }
+    },
+    "right": {
+      "period_s": {
+        "low": 0.6750000000000006,
+        "high": 1.4653499999999984,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/period_s",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "rom_deg": {
+        "low": 29.637559756069585,
+        "high": 72.28521658927018,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/rom_deg",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "flex_reversal_50ms_deg": {
+        "low": 0.022689128687892576,
+        "high": 6.0776280394973075,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/flex_reversal_50ms_deg",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "portrait_radius": {
+        "low": 0.1180047305755147,
+        "high": 2.4916811875672376,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/portrait_radius",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "trajectory_step_distance": {
+        "low": 0.0037764329188396746,
+        "high": 0.519712228183515,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/trajectory_step_distance",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "trajectory_reference_distance": {
+        "low": 0.002000660382435864,
+        "high": 0.8932906297861067,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/trajectory_reference_distance",
+        "hardware_validated": false,
+        "wear_validated": false
+      },
+      "relative_period_difference": {
+        "low": 0.0,
+        "high": 0.6231523390643747,
+        "source": "PUBLIC_DATA_STATISTIC",
+        "evidence": "human_motion_statistics.json#/cohorts/train/right/LG/distributions/relative_period_difference",
+        "hardware_validated": false,
+        "wear_validated": false
+      }
+    }
+  },
+  "validation": {
+    "validation/left/period_s": {
+      "n": 1739,
+      "inside_train_1_99_fraction": 0.9810235767682576
+    },
+    "validation/left/rom_deg": {
+      "n": 1739,
+      "inside_train_1_99_fraction": 0.9953996549741231
+    },
+    "validation/left/flex_reversal_50ms_deg": {
+      "n": 1739,
+      "inside_train_1_99_fraction": 0.9798734905117884
+    },
+    "validation/left/portrait_radius": {
+      "n": 175639,
+      "inside_train_1_99_fraction": 0.9870985373407956
+    },
+    "validation/left/trajectory_step_distance": {
+      "n": 173900,
+      "inside_train_1_99_fraction": 0.9871535365152386
+    },
+    "validation/left/trajectory_reference_distance": {
+      "n": 175639,
+      "inside_train_1_99_fraction": 0.9878329983659666
+    },
+    "validation/left/relative_period_difference": {
+      "n": 1697,
+      "inside_train_1_99_fraction": 0.9988214496169712
+    },
+    "test/left/period_s": {
+      "n": 1830,
+      "inside_train_1_99_fraction": 0.985792349726776
+    },
+    "test/left/rom_deg": {
+      "n": 1830,
+      "inside_train_1_99_fraction": 0.898360655737705
+    },
+    "test/left/flex_reversal_50ms_deg": {
+      "n": 1830,
+      "inside_train_1_99_fraction": 0.9540983606557377
+    },
+    "test/left/portrait_radius": {
+      "n": 184830,
+      "inside_train_1_99_fraction": 0.977947302927014
+    },
+    "test/left/trajectory_step_distance": {
+      "n": 183000,
+      "inside_train_1_99_fraction": 0.9718524590163934
+    },
+    "test/left/trajectory_reference_distance": {
+      "n": 184830,
+      "inside_train_1_99_fraction": 0.9794946707785532
+    },
+    "test/left/relative_period_difference": {
+      "n": 1784,
+      "inside_train_1_99_fraction": 0.9887892376681614
+    },
+    "validation/right/period_s": {
+      "n": 1778,
+      "inside_train_1_99_fraction": 0.9853768278965129
+    },
+    "validation/right/rom_deg": {
+      "n": 1778,
+      "inside_train_1_99_fraction": 0.9955005624296963
+    },
+    "validation/right/flex_reversal_50ms_deg": {
+      "n": 1778,
+      "inside_train_1_99_fraction": 0.9921259842519685
+    },
+    "validation/right/portrait_radius": {
+      "n": 179578,
+      "inside_train_1_99_fraction": 0.9786555145953291
+    },
+    "validation/right/trajectory_step_distance": {
+      "n": 177800,
+      "inside_train_1_99_fraction": 0.989021372328459
+    },
+    "validation/right/trajectory_reference_distance": {
+      "n": 179578,
+      "inside_train_1_99_fraction": 0.9874539197451804
+    },
+    "validation/right/relative_period_difference": {
+      "n": 1690,
+      "inside_train_1_99_fraction": 1.0
+    },
+    "test/right/period_s": {
+      "n": 1838,
+      "inside_train_1_99_fraction": 0.9972796517954298
+    },
+    "test/right/rom_deg": {
+      "n": 1838,
+      "inside_train_1_99_fraction": 0.9570184983677911
+    },
+    "test/right/flex_reversal_50ms_deg": {
+      "n": 1838,
+      "inside_train_1_99_fraction": 0.970076169749728
+    },
+    "test/right/portrait_radius": {
+      "n": 185638,
+      "inside_train_1_99_fraction": 0.9795785345672761
+    },
+    "test/right/trajectory_step_distance": {
+      "n": 183800,
+      "inside_train_1_99_fraction": 0.9804298150163221
+    },
+    "test/right/trajectory_reference_distance": {
+      "n": 185638,
+      "inside_train_1_99_fraction": 0.9820780228186039
+    },
+    "test/right/relative_period_difference": {
+      "n": 1747,
+      "inside_train_1_99_fraction": 0.996565540927304
+    }
+  }
+}

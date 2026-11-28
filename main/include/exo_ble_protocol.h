@@ -86,6 +86,12 @@ typedef enum {
     EXO_BLE_OPCODE_CHECK_ADAPTIVE_TRIAL = 0x26, /* ACK OK/detail=1 iff all 49 words match. */
     EXO_BLE_OPCODE_GET_BOARD_SENSOR = 0x27, /* one-byte page, 16-byte response */
     EXO_BLE_OPCODE_GET_DIRECTION_PREVIEW = 0x28, /* actual BEGIN baseline, read only */
+    EXO_BLE_OPCODE_GET_GAUSSIAN = 0x2D, /* page 0/1 selected, 2/3 START-latched */
+    EXO_BLE_OPCODE_STAGE_GAUSSIAN = 0x2E, /* 16-byte side/flags/6*u16/token */
+    EXO_BLE_OPCODE_COMMIT_GAUSSIAN = 0x2F, /* u16 token; IDLE atomic bilateral commit */
+    EXO_BLE_OPCODE_GET_PHASE_STREAM = 0x2C, /* ACK detail bit 0: available; bit 1: observation contract 2; bit 2: layer-2 control authority */
+    EXO_BLE_OPCODE_GET_MOTION_OBSERVATION = 0x2B, /* read-only bilateral first-layer snapshot */
+    EXO_BLE_OPCODE_GET_ASSIST_CHAIN = 0x2A, /* read-only five-page frozen calculation */
     EXO_BLE_OPCODE_GET_AFO_STATUS = 0x29, /* current gate + retained first failure, read only */
 } exo_ble_opcode_t;
 
@@ -353,6 +359,7 @@ typedef enum {
 	EXO_BLE_GAIT_ORIGIN_UNKNOWN = 0,
 	EXO_BLE_GAIT_ORIGIN_HIP_FLEXION_PEAK = 1,
 	EXO_BLE_GAIT_ORIGIN_HIP_EXTENSION_PEAK = 2,
+    EXO_BLE_GAIT_ORIGIN_INITIAL_CONTACT_ESTIMATE = 3,
 } exo_ble_wire_gait_origin_t;
 
 enum {
@@ -369,7 +376,7 @@ enum {
 #define EXO_BLE_GAIT_PHASE_X10000_MAX 9999U
 #define EXO_BLE_GAIT_CADENCE_X100_MAX 30000U
 #define EXO_BLE_GAIT_CONFIDENCE_X10000_MAX 10000U
-#define EXO_BLE_GAIT_QUALITY_FLAGS_MASK 0x7FFFU
+#define EXO_BLE_GAIT_QUALITY_FLAGS_MASK 0xFFFFU
 
 /* 高层助力模式、执行状态和策略线码；它们不是阶段8底层控制模式。 */
 typedef enum {
@@ -534,6 +541,11 @@ typedef struct {
 typedef struct {
 	uint8_t rate_hz;
 	uint16_t channel_mask;
+	bool batch_notifications;
+        bool assist_diagnostics;
+    bool auxiliary_afo; /* START bit 11; requires phase trace. */
+    bool phase_trace; /* START bit 12, explicit same-frame phase trace opt-in. */
+    bool observation_phases; /* START mask bit 15, 0.11.29+ client opt-in. */
 } exo_ble_wire_telemetry_start_t;
 
 /* GET_TELEMETRY_STATUS 的 16-byte payload DTO；计数器在每次成功 START 时清零。
@@ -597,7 +609,10 @@ typedef struct {
 	uint8_t direction_teach_action;
 	uint8_t direction_teach_token;
     uint8_t saved_zero_action;
+    uint8_t gaussian_payload[16];
     uint8_t board_sensor_page;
+    uint8_t chain_page;
+    uint16_t chain_token;
 	exo_ble_wire_joint_command_t joint_command;
 	exo_ble_wire_assist_request_t assist_config;
 	uint16_t maximum_assist_torque_mnm;
@@ -721,6 +736,10 @@ typedef struct {
     int16_t first_q_cdeg, first_v_ddeg_s;
     uint8_t first_source_interval_ms, first_age_ms; /* 255=saturated/unknown */
 } exo_ble_afo_status_t;
+bool exo_ble_protocol_encode_motion_observation(uint8_t id,uint8_t page,uint16_t token,
+    const uint16_t words[6],uint8_t *frame,size_t capacity,size_t *length);
+bool exo_ble_protocol_encode_assist_chain(uint8_t id,uint8_t side,uint8_t page,
+    uint16_t token,const uint16_t words[6],uint8_t *frame,size_t capacity,size_t *length);
 bool exo_ble_protocol_encode_afo_status(uint8_t request_id,const exo_ble_afo_status_t *status,
     uint8_t *frame,size_t capacity,size_t *length);
 bool exo_ble_protocol_encode_direction_preview(uint8_t request_id, uint8_t side,
@@ -779,6 +798,8 @@ bool exo_ble_protocol_encode_assist_torque_limit(
 bool exo_ble_protocol_encode_telemetry_status(
 	uint8_t request_id, const exo_ble_wire_telemetry_status_t *status,
 	uint8_t *frame, size_t frame_capacity, size_t *frame_len);
+bool exo_ble_protocol_encode_phase_sample(const exo_ble_wire_telemetry_sample_t *sample,
+    unsigned path,uint8_t *frame,size_t capacity,size_t *length);
 bool exo_ble_protocol_encode_telemetry_sample(
 	const exo_ble_wire_telemetry_sample_t *sample, uint8_t *frame,
 	size_t frame_capacity, size_t *frame_len);

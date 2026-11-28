@@ -1,7 +1,7 @@
 import type { CalibrationStatusResponse, InfoResponse, JointStatusResponse, SystemStatusResponse, SavedZeroStatusResponse } from "./exo-ble-protocol";
 
 export function supportsPersistentCalibration(info: Pick<InfoResponse, "firmware" | "capabilities"> | null): boolean {
-  return Boolean(info && ["0.11.9","0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22"].includes(info.firmware.join(".")) && (info.capabilities & 0x6100)===0x6100);
+  return Boolean(info && ["0.11.9","0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(info.firmware.join(".")) && (info.capabilities & 0x6100)===0x6100);
 }
 
 /** NVS availability is independent of live motor feedback. Never label missing
@@ -32,7 +32,7 @@ export function assertPersistedZeroPair(left: SavedZeroStatusResponse, right: Sa
 // v1的16个capability位已分配完；action=3需要明确匹配已知固件，不能把
 // 0.10.9/0.10.10的“保存零位”能力误当成“采集双零位”能力。
 export function supportsAtomicZeroCapture(info: Pick<InfoResponse, "firmware" | "capabilities"> | null): boolean {
-  return Boolean(info && ["0.10.11", "0.10.12", "0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22"].includes(info.firmware.join(".")) &&
+  return Boolean(info && ["0.10.11", "0.10.12", "0.10.13", "0.11.0", "0.11.1", "0.11.2", "0.11.3", "0.11.4", "0.11.5", "0.11.6", "0.11.7", "0.11.8", "0.11.9", "0.11.10", "0.11.11", "0.11.12", "0.11.13", "0.11.14", "0.11.15", "0.11.16", "0.11.17", "0.11.18", "0.11.19", "0.11.20", "0.11.21", "0.11.22", "0.11.23", "0.11.24", "0.11.25", "0.11.26", "0.11.27", "0.11.28", "0.11.29", "0.11.30", "0.11.31", "0.11.32", "0.11.33", "0.11.34", "0.11.35", "0.11.36", "0.11.37", "0.11.38", "0.11.39", "0.11.40", "0.11.41", "0.11.42", "0.11.43", "0.11.44", "0.11.45", "0.11.46", "0.11.47", "0.11.48"].includes(info.firmware.join(".")) &&
     (info.capabilities & 0x4100) === 0x4100);
 }
 

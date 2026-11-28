@@ -2,9 +2,11 @@
 #include <math.h>
 #include <string.h>
 #include "esp_timer.h"
+#include "exo_control_health.h"
 #include "freertos/FreeRTOS.h"
 #include "nvs.h"
 static portMUX_TYPE s_lock=portMUX_INITIALIZER_UNLOCKED;
+static exo_assist_chain_t s_chain;
 static exo_adaptive_engine_t s_engine;
 static exo_adaptive_config_t s_selected;
 static exo_adaptive_config_change_t s_change;
@@ -31,6 +33,14 @@ static bool s_trace_first_present[2];
 static uint64_t s_previous_source[2];
 static float s_previous_q[2],s_previous_v[2];
 static uint32_t s_trace_dt,s_current_category[2];
+static uint16_t s_health_fault[2][EXO_HEALTH_FAULT_WORDS];
+static uint32_t s_health_epoch;
+static void health_float(uint16_t *w,float f){uint32_t bits;memcpy(&bits,&f,4);exo_health_u32(w,bits);}
+/* Control-task-only; no live USB/BLE reads of this partially built record. */
+void exo_adaptive_runtime_health_fault(unsigned side,uint16_t *w) {
+    memcpy(w,s_health_fault[side],sizeof(s_health_fault[side]));
+}
+
 static uint32_t trace_reject_code(exo_controller_assist_reject_reason_t reason) {
     /* Schema1 codes are explicit; do not expose an internal enum ABI. */
     switch(reason) {
@@ -54,6 +64,7 @@ esp_err_t exo_adaptive_runtime_init(void) {
     s_engine.walking_mode=EXO_ADAPTIVE_ASSIST_MODE;
     portENTER_CRITICAL(&s_lock);
     s_selected=c;s_generation=1;s_initialized=true;s_active_config_locked=false;
+    memset(&s_chain,0,sizeof(s_chain));
     memset(&s_current,0,sizeof(s_current));memset(&s_published,0,sizeof(s_published));
     memset(&s_change,0,sizeof(s_change));s_head=0;s_count=0;s_dropped=0;s_last_log_us=0;
     memset(s_source_time,0,sizeof(s_source_time));memset(s_source_count,0,sizeof(s_source_count));
@@ -62,6 +73,7 @@ esp_err_t exo_adaptive_runtime_init(void) {
     memset(s_first_fault,0,sizeof(s_first_fault));s_fault_epoch=0;
     memset(s_output_counts,0,sizeof(s_output_counts));
     s_trace_head=0;s_trace_count=0;s_trace_id=0;s_trace_epoch=0;
+    s_health_epoch=0;memset(s_health_fault,0,sizeof(s_health_fault));
     memset(s_trace_first_present,0,sizeof(s_trace_first_present));
     portEXIT_CRITICAL(&s_lock);
     /* 不自动加载NVS配置。即使显式load，仍须通过独立的START/部署边界。 */
@@ -146,7 +158,7 @@ esp_err_t exo_adaptive_runtime_load(void) {
     if(!exo_adaptive_config_decode(&c,bytes,(uint32_t)size))return ESP_ERR_INVALID_ARG;
     return exo_adaptive_runtime_set(&c);
 }
-void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s,uint32_t epoch,uint32_t state,bool emergency) {
+static void runtime_update(const exo_sensor_snapshot_t *s,const exo_gait_estimate_t *gait, bool shared_reference, uint32_t epoch,uint32_t state,bool emergency) {
     if(!s||!s_initialized)return;
     int64_t begin=esp_timer_get_time();
     exo_adaptive_config_t c;uint32_t generation=0;
@@ -154,9 +166,28 @@ void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s,uint32_t epoch,u
     if(generation!=s_engine.config_generation) (void)exo_adaptive_engine_configure(&s_engine,&c,generation);
     exo_adaptive_input_t in={.timestamp_us=s->captured_us,.sequence=s->sequence,
         .coordinate_epoch=s->reset_epoch,.permit_epoch=epoch,.emergency=emergency};
+    exo_assist_active_gaussian(epoch,&in.gaussian);
+    if(s_engine.walking_mode && shared_reference) {
+        in.gait_reference_provided=true;
+        in.gait_diagnostic_provided=true;
+        bool same=gait && (gait->phase_origin==EXO_GAIT_PHASE_ORIGIN_INITIAL_CONTACT_ESTIMATE ||
+            (gait->estimator_id==EXO_GAIT_ESTIMATOR_EVENT_GEOMETRY&&
+             gait->phase_origin==EXO_GAIT_PHASE_ORIGIN_HIP_FLEXION_PEAK)) &&
+            gait->source_snapshot_sequence==s->sequence && gait->timestamp_us==s->captured_us &&
+            gait->source_reset_epoch==s->reset_epoch;
+        for(unsigned i=0;i<2;i++) {
+            in.gait_phase_valid[i]=same && (gait->valid_flags &
+                (i?EXO_GAIT_VALID_RIGHT_PHASE:EXO_GAIT_VALID_LEFT_PHASE));
+            in.gait_phase[i]=same?(i?gait->right_phase_01:gait->left_phase_01):0;
+            in.gait_confidence[i]=same?(i?gait->right_confidence_01:gait->left_confidence_01):0;
+            if(same) in.gait_diagnostic[i]=gait->side[i];
+            else in.gait_diagnostic[i].motion=EXO_GAIT_MOTION_NO_DATA;
+        }
+    }
     uint64_t delta=s_engine.timestamp_us>0&&s->captured_us>s_engine.timestamp_us?
         (uint64_t)s->captured_us-(uint64_t)s_engine.timestamp_us:0;
     s_trace_dt=delta>UINT32_MAX?UINT32_MAX:(uint32_t)delta;
+    uint32_t input_detail[2]={0};
     for(unsigned i=0;i<2;i++) {
         s_previous_source[i]=s_engine.source_timestamp_us[i];
         s_previous_q[i]=s_engine.source_position_deg[i];s_previous_v[i]=s_engine.source_velocity_deg_s[i];
@@ -169,11 +200,20 @@ void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s,uint32_t epoch,u
         in.feedback_torque_nm[i]=j->joint_sample.torque_nm;
         in.source_timestamp_us[i]=j->source_timestamp_us;
         /* 异步100Hz反馈允许短暂重复，纯算法按源时间去重；回退/过期立即失效。 */
+        /* Product legs use their own feedback freshness; bilateral skew is
+         * diagnostic, not an input fault. Legacy bench/trial keeps its gate. */
+        const bool skew_fault=!EXO_ADAPTIVE_ASSIST_MODE&&s->pair_skew_us>20000U;
         in.valid[i]=j->joint_valid&&j->online&&!j->motor_fault&&j->age_us<=50000U&&
             j->source_timestamp_us>=s_source_time[i]&&j->source_feedback_count>=s_source_count[i]&&
-            s->pair_skew_us<=20000U&&s->captured_us>0&&
+            !skew_fault&&s->captured_us>0&&
             j->source_timestamp_us<=(uint64_t)s->captured_us;
         in.feedback_torque_valid[i]=in.valid[i]&&isfinite(in.feedback_torque_nm[i]);
+        input_detail[i]=(!j->joint_valid?1U<<12:0)|(!j->online?1U<<13:0)|
+            (j->motor_fault?1U<<14:0)|(j->age_us>50000U?1U<<15:0)|
+            (j->source_timestamp_us<s_source_time[i]?1U<<16:0)|
+            (j->source_feedback_count<s_source_count[i]?1U<<17:0)|
+            (skew_fault?1U<<18:0)|
+            (s->captured_us<=0||j->source_timestamp_us>(uint64_t)s->captured_us?1U<<19:0);
         s_source_time[i]=j->source_timestamp_us;s_source_count[i]=j->source_feedback_count;
     }
     s_current_skew=s->pair_skew_us;
@@ -181,6 +221,28 @@ void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s,uint32_t epoch,u
     for(unsigned i=0;i<2;i++)s_current.assist_enabled[i]=c.leg[i].enabled>0;
     if(!exo_adaptive_engine_update(&s_engine,&in,&s_current.output))
         memset(&s_current.output,0,sizeof(s_current.output));
+    if(epoch&&epoch!=s_health_epoch) {s_health_epoch=epoch;memset(s_health_fault,0,sizeof(s_health_fault));}
+    for(unsigned i=0;i<2;i++) {
+        uint16_t *w=s_health_fault[i];
+        const exo_adaptive_leg_output_t *o=&s_current.output.leg[i];
+        if((w[31]&1U)&&!(w[31]&2U)) {
+            health_float(w+24,in.position_deg[i]);health_float(w+26,in.velocity_deg_s[i]);
+            exo_health_u32(w+28,s_trace_dt);w[31]|=2U|(in.valid[i]?4U:0);
+        }
+        if(epoch&&o->rearm_required&&!(w[31]&1U)) {
+            exo_health_u32(w,epoch);exo_health_u32(w+2,in.sequence);
+            exo_health_u32(w+4,(uint32_t)(in.timestamp_us/1000));
+            uint32_t detail=o->input_fault_detail|input_detail[i];
+            /* A configuration latch predates update; explicitly mark otherwise unexplained latch. */
+            if(!detail)detail=1U<<11;
+            exo_health_u32(w+6,detail);exo_health_u32(w+8,s_trace_dt);
+            exo_health_u32(w+10,s_current_source_interval[i]);exo_health_u32(w+12,s_current_age[i]);
+            exo_health_u32(w+14,s_current_skew);
+            health_float(w+16,s_previous_q[i]);health_float(w+18,s_previous_v[i]);
+            health_float(w+20,in.position_deg[i]);health_float(w+22,in.velocity_deg_s[i]);
+            w[30]=(uint16_t)o->faults;w[31]=1U|(s_previous_source[i]?8U:0)|(in.valid[i]?16U:0);
+        }
+    }
     int64_t elapsed=esp_timer_get_time()-begin;
     s_current.execution_us=elapsed>0?(uint32_t)elapsed:0;
     if(s_current.execution_us>s_current.maximum_execution_us)s_current.maximum_execution_us=s_current.execution_us;
@@ -283,9 +345,20 @@ void exo_adaptive_runtime_trace_finish(const exo_sensor_snapshot_t *sensor,
             .final_nm=s_current.command_torque_nm[i],.faults=o->faults,.reasons=o->lock_reasons,
             .intervals=o->lock_intervals,.event_age_s=o->lock_event_age_s,.category=s_current_category[i],
             .flags=(uint32_t)s_current.input.valid[i]|((uint32_t)o->locked<<1)|((uint32_t)o->rearm_required<<2)|
-                ((uint32_t)s_current.command_valid[i]<<3)|((uint32_t)assist->valid<<4)};
+                ((uint32_t)s_current.command_valid[i]<<3)|((uint32_t)assist->valid<<4)|
+                ((uint32_t)(s_engine.walking_mode&&o->locked&&!o->faults&&o->motion_gain<.999f)<<5)};
     }
     portENTER_CRITICAL(&s_lock);
+    s_chain.tick=s_current;
+    s_chain.suggestion_valid=assist->valid;
+    s_chain.output_gate_open=control->output_gate_open;
+    s_chain.assist_accepted=control->assist_accepted;
+    s_chain.reject_reason=(uint8_t)trace_reject_code(control->assist_reject_reason);
+    for(unsigned i=0;i<2;i++) {
+        s_chain.suggestion_nm[i]=i?assist->suggestion.right.torque_ff_nm:assist->suggestion.left.torque_ff_nm;
+        s_chain.applied_nm[i]=control->assist_accepted&&s_current.command_valid[i]?
+            (i?control->assist_delta.right.torque_ff_nm:control->assist_delta.left.torque_ff_nm):0;
+    }
     if(++s_trace_id==0){s_trace_id=1;s_trace_count=0;s_trace_head=0;}
     row.id=s_trace_id;
     if(row.permit&&row.permit!=s_trace_epoch) {
@@ -322,6 +395,13 @@ bool exo_adaptive_runtime_trace_first(unsigned side,exo_afo_trace_t *row) {
     portENTER_CRITICAL(&s_lock);bool found=s_trace_first_present[side];
     if(found)*row=s_trace_first[side];
     portEXIT_CRITICAL(&s_lock);return found;
+}
+bool exo_adaptive_runtime_chain(exo_assist_chain_t *chain) {
+    if(!chain)return false;
+    portENTER_CRITICAL(&s_lock);
+    *chain=s_chain;
+    bool ready=chain->tick.input.timestamp_us>0;
+    portEXIT_CRITICAL(&s_lock);return ready;
 }
 bool exo_adaptive_runtime_output_counts(unsigned side,exo_adaptive_output_counts_t *counts) {
     if(side>1||!counts)return false;
@@ -377,4 +457,14 @@ bool exo_adaptive_runtime_pop_lock_loss(exo_adaptive_lock_record_t *record) {
         s_lock_head=(s_lock_head+1)%EXO_ADAPTIVE_LOCK_LOG_CAPACITY;s_lock_count--;
     }
     portEXIT_CRITICAL(&s_lock);return ready;
+}
+
+/* Legacy entry retained for historical offline replay tools only. */
+#ifndef ESP_PLATFORM
+void exo_adaptive_runtime_update(const exo_sensor_snapshot_t *s,uint32_t epoch,uint32_t state,bool emergency) {
+    runtime_update(s,NULL,false,epoch,state,emergency);
+}
+#endif
+void exo_adaptive_runtime_update_with_gait(const exo_sensor_snapshot_t *s,const exo_gait_estimate_t *gait,uint32_t epoch,uint32_t state,bool emergency) {
+    runtime_update(s,gait,true,epoch,state,emergency);
 }

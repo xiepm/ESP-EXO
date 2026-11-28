@@ -1,0 +1,18 @@
+{
+  "ui": "A/B numeric estimates inside existing gait phase chart; no separate diagnostic panel",
+  "firmware_changed": false,
+  "hardware_tested": false,
+  "flashed": false,
+  "web_tests": 270,
+  "typescript": "pass",
+  "web_build": "pass",
+  "browser": "pass desktop/mobile with simulated BLE",
+  "sha256": {
+    "web-bluetooth-console/app/exo/page.tsx": "5758534d0ac63202b7bb1d27e525e1a55c17deb6c8a3d602de54e6a4d4f5d529",
+    "web-bluetooth-console/app/exo/telemetry-scope.tsx": "8425f6926df6c25001dd78fb1e075a9674bbf7179c64fbfda5f402f36d537474",
+    "web-bluetooth-console/app/globals.css": "a238e341902185a6313b414027c41f8af0ff1d6f64929e802b0f785531b66079",
+    "web-bluetooth-console/lib/exo-motion-observation.ts": "461843530db619d750e1aaa9d7269e69049c11bfcba5307e8e7975c1220c35ce",
+    "web-bluetooth-console/tests/exo-motion-observation.test.mjs": "7bbca7f5116420666ac0c4a59127a343fcb43fd425d9f3c1504a7f548fba1528",
+    "tools/test_motion_observation_browser.mjs": "e2ae26211d8c7e7eb733e0db3deb8417f12657795f4965faf3549dedaa52be4a"
+  }
+}

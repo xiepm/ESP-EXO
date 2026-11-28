@@ -1,6 +1,7 @@
 #ifndef EXO_ASSIST_H
 #define EXO_ASSIST_H
 
+#include "exo_gaussian_shape.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -112,6 +113,7 @@ typedef struct {
 	/* 事件脉冲参数；A/Ta在本侧新事件起点冻结。 */
 	exo_pulse_timing_t pulse_timing;
 	exo_pulse_window_t pulse_window;
+    exo_gaussian_shape_t gaussian;
 } exo_assist_config_t;
 
 /*
@@ -215,6 +217,8 @@ typedef struct {
 esp_err_t exo_assist_init(void);
 
 /* 只允许未锁存时修改；调用方仍需通过整机IDLE维护门串行化BLE/UART。 */
+void exo_assist_active_gaussian(uint32_t epoch, exo_gaussian_shape_t *shape);
+esp_err_t exo_assist_set_gaussian(const exo_gaussian_shape_t *shape);
 esp_err_t exo_assist_set_config(const exo_assist_config_t *config);
 /* 原子更新下一事件的脉冲参数，可在运行中使用；不能提高START力矩上限。
  * A/Ta已冻结的当前脉冲保持原值；角度窗口收紧立即生效。 */

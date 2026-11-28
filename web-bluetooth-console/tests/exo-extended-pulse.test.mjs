@@ -53,7 +53,7 @@ test('build version and actual BLE INFO version agree, guarding the previous uns
   const ble=await readFile(new URL('../../main/exo_ble.c',import.meta.url),'utf8');
   const info=['MAJOR','MINOR','PATCH'].map(p=>Number(ble.match(new RegExp(`#define EXO_FIRMWARE_VERSION_${p} (\\d+)U`))?.[1]));
   assert.equal(cmake.match(/set\(PROJECT_VER "([^"]+)"\)/)?.[1],info.join('.'));
-  assert.equal(info.join('.'),'0.11.23');
+  assert.equal(info.join('.'),'0.11.48');
 });
 test('20 Nm/s is displayed only for known0.10.13; previous pulse firmwares retain10',()=>{
   assert.equal(pulseRiseLimitNmPerSecond(capabilities,[0,10,13]),20);

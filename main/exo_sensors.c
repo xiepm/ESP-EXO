@@ -1,5 +1,6 @@
 #include "exo_sensors.h"
 #include "exo_attitude.h"
+#include "exo_body_record.h"
 
 #include <inttypes.h>
 #include <limits.h>
@@ -256,6 +257,8 @@ static esp_err_t init_sensor_locked(bool qmi)
     state = qmi ? s_status.qmi : s_status.qmc;
     portEXIT_CRITICAL(&s_status_lock);
     /* Keep cumulative counters, but never publish an old sample as recovered. */
+    ++state.source_epoch;
+    state.read_begin_us = 0;
     state.present = false;
     state.configured = false;
     state.valid = false;
@@ -323,6 +326,7 @@ static esp_err_t sample_qmi_locked(bool *updated, bool *overflow)
     *updated = false;
     *overflow = false;
     uint8_t status;
+    const int64_t read_begin = esp_timer_get_time();
     esp_err_t err = read_locked(s_qmi, 0x2d, &status, 1);
     if (err != ESP_OK) return err;
     if (!(status & 0x03)) return ESP_OK;
@@ -345,6 +349,7 @@ static esp_err_t sample_qmi_locked(bool *updated, bool *overflow)
     portENTER_CRITICAL(&s_status_lock);
     memcpy(s_status.qmi.raw, raw, sizeof(raw));
     memcpy(s_status.qmi.value, value, sizeof(value));
+    s_status.qmi.read_begin_us = read_begin;
     s_status.qmi.timestamp_us = esp_timer_get_time();
     ++s_status.qmi.samples;
     s_status.qmi.valid = true;
@@ -359,6 +364,7 @@ static esp_err_t sample_qmc_locked(bool *updated, bool *overflow)
     *updated = false;
     *overflow = false;
     uint8_t status;
+    const int64_t read_begin = esp_timer_get_time();
     esp_err_t err = read_locked(s_qmc, 0x09, &status, 1);
     if (err != ESP_OK) return err;
     /* Reading STATUS clears both DRDY and OVFL. Inspect this one snapshot. */
@@ -381,6 +387,7 @@ static esp_err_t sample_qmc_locked(bool *updated, bool *overflow)
     memcpy(s_status.qmc.raw, raw, sizeof(raw));
     memcpy(s_status.qmc.value, value, sizeof(value));
     memcpy(s_status.qmc_regs_00_05, bytes, sizeof(s_status.qmc_regs_00_05));
+    s_status.qmc.read_begin_us = read_begin;
     s_status.qmc.timestamp_us = esp_timer_get_time();
     ++s_status.qmc.samples;
     s_status.qmc.valid = true;
@@ -443,12 +450,15 @@ static void sampler(void *argument)
             }
             xSemaphoreGive(s_bus_lock);
         }
-        if (qmi_updated) {
+        {
             exo_sensor_status_t sample;
             exo_sensors_get_status(&sample);
             /* Fusion runs outside the I2C mutex and sees fresh QMC data from
              * this pass. Missing/stale magnetic data permits IMU-only fusion. */
-            exo_attitude_update(&sample);
+            if (qmi_updated) exo_attitude_update(&sample);
+            exo_attitude_status_t attitude;
+            exo_attitude_get_status(&attitude);
+            exo_body_record_publish(&sample, &attitude, esp_timer_get_time());
         }
         /* Fixed 100Hz polling decimates the 224.2Hz sensor ODR. SyncSample
          * keeps each complete six-axis burst coherent. */

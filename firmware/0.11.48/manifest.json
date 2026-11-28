@@ -1,0 +1,48 @@
+{
+  "firmware": "0.11.48",
+  "status": "flashed_verified",
+  "source_record": "exo-walk-2026-11-28T12-38-42.540Z-fe626bcf",
+  "files": {
+    "flash_args": {
+      "size": 157,
+      "sha256": "91d611b28f1d4cee5c103305f83a3a83d2f70c4c6745945561b261a13a6de648"
+    },
+    "twai_network_master.bin": {
+      "size": 822352,
+      "sha256": "90d27680b2e5eb430a9242f9230ee3f4a2dbdb61d50dc33a4b84e1e864164b1a"
+    },
+    "flasher_args.json": {
+      "size": 931,
+      "sha256": "fb3b1700212883223c583cda8ca7b19a777170807632d52bc921febf9098b327"
+    },
+    "sdkconfig": {
+      "size": 83945,
+      "sha256": "4e10a75e66ac47145984a5b28646644692bfa86e6315fe379433b38149a8e280"
+    },
+    "twai_network_master.elf": {
+      "size": 9905316,
+      "sha256": "27b64b465b436bf5b3f8cf98b264e202059683b493481eb417415eb5e72010a1"
+    },
+    "bootloader/bootloader.bin": {
+      "size": 20944,
+      "sha256": "66a698628440aeae52913b5f0a6e3e28454775476245e8c41bcbd9054c5286dd"
+    },
+    "partition_table/partition-table.bin": {
+      "size": 3072,
+      "sha256": "7f00b6c042a89b15b0cac534f82ed988caf29278ff5700b0c511eb1b5bb7c820"
+    }
+  },
+  "flashed_device": "84:c7:bb:4a:90:e8",
+  "flashed_at": "2026-11-28T21:31:46.988082+08:00",
+  "device_readback": {
+    "version": "0.11.48",
+    "elf_sha256": "27b64b465b436bf5b3f8cf98b264e202059683b493481eb417415eb5e72010a1",
+    "boot_id": 780583374,
+    "system": "IDLE",
+    "output_allowed": false,
+    "start_requests": 0,
+    "verified": true,
+    "device": "84:c7:bb:4a:90:e8"
+  },
+  "evidence": "../../output/assist-smoothing-fe626bcf/flash/"
+}

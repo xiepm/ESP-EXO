@@ -1,0 +1,6 @@
+/home/xpm/EXO/main/exo_control_loop.c:126:1:sensor_joint_from_hip	48	static
+/home/xpm/EXO/main/exo_control_loop.c:81:13:pack_diagnostic	32	static
+/home/xpm/EXO/main/exo_control_loop.c:76:13:pack_health	32	static
+/home/xpm/EXO/main/exo_control_loop.c:442:13:control_task	2592	static
+/home/xpm/EXO/main/exo_control_loop.c:610:11:exo_control_loop_init	48	static
+/home/xpm/EXO/main/exo_control_loop.c:681:6:exo_control_loop_get_snapshot	32	static

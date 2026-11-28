@@ -223,6 +223,10 @@ def plot(out, rows, t, traces, gaps, limits, zoom):
     if Path("C:/Windows/Fonts/msyh.ttc").is_file():
         font_manager.fontManager.addfont("C:/Windows/Fonts/msyh.ttc")
         plt.rcParams["font.family"] = "Microsoft YaHei"
+    elif Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc").is_file():
+        font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+        font_manager.fontManager.addfont(font)
+        plt.rcParams["font.family"] = font_manager.FontProperties(fname=font).get_name()
     plt.rcParams["axes.unicode_minus"] = False
     colors = {"angle_only":"#047c81", "recorded_velocity":"#bd5a18"}
     labels = {"angle_only":"仿真：角度差分速度", "recorded_velocity":"仿真：记录速度"}

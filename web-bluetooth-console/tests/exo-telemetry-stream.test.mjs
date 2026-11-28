@@ -88,3 +88,44 @@ test("exports assembled samples as CSV and JSONL", () => {
   const jsonl = telemetrySamplesToJsonl([point]);
   assert.deepEqual(JSON.parse(jsonl.trim()).sampleSequence, 3);
 });
+
+const {encodeRequest,Opcode,parseTelemetryNotification,encodeTelemetryStartPayload,supportsAdaptiveBenchActive}=await import('../lib/exo-ble-protocol.ts');
+
+test('opt-in batched telemetry preserves legacy start and exact independent channel values',()=>{
+ assert.deepEqual([...encodeTelemetryStartPayload({rateHz:10,channelMask:127})],[10,127,0]);
+ assert.deepEqual([...encodeTelemetryStartPayload({rateHz:10,channelMask:127,batchNotifications:true})],[10,127,128]);
+ assert.deepEqual([...encodeRequest(Opcode.START_TELEMETRY,9,encodeTelemetryStartPayload({rateHz:10,channelMask:127,batchNotifications:true}))],[1,23,9,3,10,127,128]);
+ assert.throws(()=>encodeTelemetryStartPayload({rateHz:10,channelMask:0x8001}));
+ const raw=new Uint8Array(140);
+ [1,2,4,8,16,32,64].forEach((ch,i)=>raw.set(samplePacket(ch,10,1000,2000).raw,i*20));
+ const a=new TelemetryStreamAccumulator();let last;
+ for(const p of parseTelemetryNotification(raw))last=a.accept(p);
+ assert.equal(last.sample.receivedChannelMask,127);
+ assert.equal(last.stats.uniqueSampleCount,1);
+ assert.equal(last.stats.packetCount,7);
+ assert.equal(last.sample.leftPhasePercent,10);
+ assert.equal(last.sample.rightConfidencePercent,20);
+ assert.equal(last.sample.leftAppliedTorqueNm,1);
+ assert.equal(parseTelemetryNotification(raw.slice(0,20)).length,1);
+ const offset=new Uint8Array(150);offset.set(raw,5);
+ assert.equal(parseTelemetryNotification(new DataView(offset.buffer,5,140)).length,7);
+ for(const n of [0,19,21,139,141,160])assert.throws(()=>parseTelemetryNotification(new Uint8Array(n)));
+ assert.equal(supportsAdaptiveBenchActive({firmware:[0,11,29],capabilities:0xff7f,strategyId:5,strategyVersion:15,offBodyBench:false}),true);
+});
+
+test('three minutes of packed 20Hz traffic retain sample order, exact gaps and bounded assembly',()=>{
+ const a=new TelemetryStreamAccumulator();let last;
+ for(let seq=1;seq<=3600;seq++) {
+  if(seq%100===0)continue;
+  const raw=new Uint8Array(140);
+  [1,2,4,8,16,32,64].forEach((ch,i)=>raw.set(samplePacket(ch,seq,1000,2000).raw,i*20));
+  for(const p of parseTelemetryNotification(raw))last=a.accept(p);
+  assert.equal(last.sample.receivedChannelMask,127);
+  assert.equal(last.sample.sampleSequence,seq);
+ }
+ assert.equal(last.stats.uniqueSampleCount,3564);
+ assert.equal(last.stats.webMissingSampleCount,35); // final missing frame is unknowable until next arrival
+ assert.equal(last.stats.duplicateChannelCount,0);
+ assert.equal(last.stats.sentinelMismatchCount,0);
+ assert.ok(a.recent.size<=8);
+});

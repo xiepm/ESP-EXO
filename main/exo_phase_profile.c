@@ -40,8 +40,29 @@ typedef struct {
 	const float *right_shape;
 } exo_phase_profile_entry_t;
 
+/* IC estimate coordinate, extension (-) in early stance and flexion (+)
+ * near pre/initial swing. Engineering starting shape, not a prescription.
+ * 16-point LUT peaks at 12.5% and 62.5%; maximum remains 0.5 Nm. */
+static const float s_ic_shape[EXO_PHASE_PROFILE_LUT_POINTS] = {
+    -.45f, -.8f, -1.f, -.8f, -.45f, -.15f, 0, 0,
+    .45f, .8f, 1.f, .8f, .45f, .15f, 0, 0,
+};
+
 /* 所有曲线和索引都为 static const，链接后位于只读 Flash，不占运行期堆。 */
 static const exo_phase_profile_entry_t s_profiles[] = {
+    {
+        .info = {
+            .profile_id = EXO_PHASE_PROFILE_ID_IC_ESTIMATE_V1,
+            .profile_version = 1U,
+            .name = "IC_ESTIMATE_ENGINEERING_V1",
+            .required_phase_origin = EXO_GAIT_PHASE_ORIGIN_INITIAL_CONTACT_ESTIMATE,
+            .point_count = EXO_PHASE_PROFILE_LUT_POINTS,
+            .active_allowed = true,
+            .literature_profile = false,
+            .maximum_abs_torque_nm = .5f,
+        },
+        .left_shape = s_ic_shape, .right_shape = s_ic_shape,
+    },
 	{
 		.info = {
 			.profile_id = EXO_PHASE_PROFILE_ID_ZERO_DIAGNOSTIC,
@@ -133,7 +154,9 @@ bool exo_phase_profile_evaluate_with_maximum(
 	memset(output, 0, sizeof(*output));
 
 	const exo_phase_profile_entry_t *entry = find_profile(profile_id);
-	if (entry == NULL || phase_origin != entry->info.required_phase_origin ||
+    if (entry == NULL || (phase_origin != entry->info.required_phase_origin &&
+        !(profile_id == EXO_PHASE_PROFILE_ID_ZERO_DIAGNOSTIC &&
+          phase_origin == EXO_GAIT_PHASE_ORIGIN_INITIAL_CONTACT_ESTIMATE)) ||
 		!isfinite(left_phase_01) || !isfinite(right_phase_01) ||
 		left_phase_01 < 0.0f || left_phase_01 >= 1.0f ||
 		right_phase_01 < 0.0f || right_phase_01 >= 1.0f ||

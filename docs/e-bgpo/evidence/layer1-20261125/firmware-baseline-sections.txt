@@ -1,0 +1,40 @@
+/home/xpm/EXO/output/layer1-20261125/firmware-baseline/twai_network_master.elf  :
+section                  size         addr
+.rtc.text                   0   1611653120
+.rtc.force_fast            32   1611653120
+.rtc_noinit                 0   1342177280
+.rtc.force_slow             0   1342177280
+.rtc_reserved              24   1611661288
+.iram0.vectors           1028   1077362688
+.iram0.text             88323   1077363716
+.dram0.dummy            73216   1070104576
+.dram0.data             16100   1070177792
+.noinit                     0   1070193892
+.dram0.bss             153072   1070193896
+.flash.text            520842   1107296288
+.flash_rodata_dummy    524288   1006632992
+.flash.appdesc            256   1007157280
+.flash.rodata          148004   1007157536
+.ext_ram.dummy         720864   1006632992
+.iram0.text_end           249   1077452039
+.iram0.data                 0   1077452288
+.iram0.bss                  0   1077452288
+.dram0.heap_start           0   1070346968
+.debug_aranges          54016            0
+.debug_info           3279728            0
+.debug_abbrev          353080            0
+.debug_line           2036717            0
+.debug_frame           137400            0
+.debug_str             467831            0
+.debug_loc             820658            0
+.debug_ranges           62952            0
+.debug_line_str         12321            0
+.debug_loclists         69364            0
+.debug_rnglists          1796            0
+.comment                  181            0
+.xtensa.info               56            0
+.xt.prop                 2436            0
+.xt.lit                    24            0
+Total                 9544858
+
+

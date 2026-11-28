@@ -17,7 +17,7 @@ test('board sensor C/TS wire vector and bounded read-only pages',()=>{
   assert.throws(()=>parseResponse(golden.slice(0,19)));
 });
 test('new firmware preserves AFO and requires existing capabilities',()=>{
-  for(const patch of [12,13,14,15,16,17,18,19,20]) {
+  for(const patch of [12,13,14,15,16,17,18,19,20,21,22,23]) {
     const i={firmware:[0,11,patch],capabilities:0xffff,protocolMinVersion:1,protocolMaxVersion:1,maxFrameSize:20};
     assert.equal(assessDeviceCompatibility(i).accepted,true);
     assert.equal(supportsAdaptiveAssistMode(i),true);

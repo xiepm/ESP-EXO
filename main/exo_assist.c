@@ -287,7 +287,7 @@ static esp_err_t adaptive_step(void *workspace, size_t size,
 static const exo_assist_policy_ops_t s_adaptive_ops={.reset=transparent_reset,.step=adaptive_step};
 static const exo_assist_policy_entry_t s_policy_table[] = {
     {.descriptor={.strategy_id=EXO_ASSIST_STRATEGY_ADAPTIVE_GAUSSIAN,
-        .strategy_version=EXO_ADAPTIVE_ASSIST_MODE?12:EXO_ADAPTIVE_TRIAL_ALLOWED?5:EXO_ADAPTIVE_RELEASE_ALLOWED?4:EXO_ADAPTIVE_ACTIVE_ALLOWED?
+        .strategy_version=EXO_ADAPTIVE_ASSIST_MODE?16:EXO_ADAPTIVE_TRIAL_ALLOWED?5:EXO_ADAPTIVE_RELEASE_ALLOWED?4:EXO_ADAPTIVE_ACTIVE_ALLOWED?
             (EXO_ADAPTIVE_CONFIG_MAX_MNM==15000U?3:2):1,.supported_mode=EXO_ASSIST_MODE_ADAPTIVE_GAUSSIAN,
         .fixed_workspace_bytes=0,.implemented=true},.ops=&s_adaptive_ops},
     {
@@ -426,7 +426,9 @@ static bool config_shape_is_valid(const exo_assist_config_t *config) {
 	/* 只有 PHASE_PROFILE 消费 profile_id；其他策略继续要求保留值 0。 */
 	if (config->strategy_id == EXO_ASSIST_STRATEGY_PHASE_PROFILE) {
 		exo_phase_profile_info_t info;
-		return exo_phase_profile_get_info(config->profile_id, &info);
+		return exo_phase_profile_get_info(config->profile_id, &info) &&
+            (config->profile_id == EXO_PHASE_PROFILE_ID_ZERO_DIAGNOSTIC ||
+             info.required_phase_origin == EXO_GAIT_PHASE_ORIGIN_INITIAL_CONTACT_ESTIMATE);
 	}
 	return config->profile_id == 0U &&
 		(config->strategy_id != EXO_ASSIST_STRATEGY_ANGLE_THRESHOLD ||
@@ -487,6 +489,29 @@ esp_err_t exo_assist_init(void) {
 	s_initialized = true;
 	portEXIT_CRITICAL(&s_lock);
 	return ESP_OK;
+}
+
+void exo_assist_active_gaussian(uint32_t epoch,exo_gaussian_shape_t *shape) {
+    memset(shape,0,sizeof(*shape));portENTER_CRITICAL(&s_lock);
+    if(epoch&&s_snapshot.active_valid&&s_snapshot.activation_epoch==epoch&&
+       s_snapshot.active.strategy_id==EXO_ASSIST_STRATEGY_ADAPTIVE_GAUSSIAN)*shape=s_snapshot.active.gaussian;
+    portEXIT_CRITICAL(&s_lock);
+}
+esp_err_t exo_assist_set_gaussian(const exo_gaussian_shape_t *shape) {
+    if(!shape||!shape->valid||shape->flags>3||
+       !exo_gaussian_leg_valid(&shape->leg[0],EXO_ADAPTIVE_CONFIG_MAX_MNM)||
+       !exo_gaussian_leg_valid(&shape->leg[1],EXO_ADAPTIVE_CONFIG_MAX_MNM))return ESP_ERR_INVALID_ARG;
+    portENTER_CRITICAL(&s_lock);
+    if(!s_initialized||s_snapshot.config_locked||
+       s_snapshot.selected.strategy_id!=EXO_ASSIST_STRATEGY_ADAPTIVE_GAUSSIAN){
+        portEXIT_CRITICAL(&s_lock);return ESP_ERR_INVALID_STATE;}
+    for(unsigned i=0;i<2;i++)for(unsigned j=0;j<2;j++)
+        if(shape->leg[i].value[j]>s_snapshot.selected.maximum_assist_torque_mnm){
+            portEXIT_CRITICAL(&s_lock);return ESP_ERR_INVALID_ARG;}
+    uint16_t generation=s_snapshot.selected.gaussian.generation+1;
+    s_snapshot.selected.gaussian=*shape;s_snapshot.selected.gaussian.generation=generation?generation:1;
+    s_snapshot.selected_generation=next_nonzero(s_snapshot.selected_generation);
+    portEXIT_CRITICAL(&s_lock);return ESP_OK;
 }
 
 esp_err_t exo_assist_set_config(const exo_assist_config_t *config) {
@@ -556,7 +581,8 @@ esp_err_t exo_assist_set_config(const exo_assist_config_t *config) {
 		portEXIT_CRITICAL(&s_lock);
 		return ESP_ERR_INVALID_STATE;
 	}
-	s_snapshot.selected = *config;
+    normalized.gaussian=s_snapshot.selected.gaussian; /* Legacy settings preserve custom curve. */
+	s_snapshot.selected = normalized;
 	s_snapshot.selected_valid = true;
 	s_snapshot.selected_generation =
 		next_nonzero(s_snapshot.selected_generation);
@@ -670,7 +696,7 @@ esp_err_t exo_assist_arm(void) {
         /* Same selection/START contract as other modes. No separate USB setup.
          * Amplitude follows the selected maximum, preserving Gaussian shape. */
         const float peak=(float)s_snapshot.selected.maximum_assist_torque_mnm/1000.0f;
-        exo_adaptive_config_t profile=exo_adaptive_walking_preset_for_peak(peak);
+        exo_adaptive_config_t profile=exo_adaptive_standard_walking_preset_for_peak(peak);
         const esp_err_t error=exo_adaptive_runtime_set(&profile);
         if(error!=ESP_OK) { portEXIT_CRITICAL(&s_lock);return error; }
     }
@@ -749,6 +775,12 @@ gait_requirements_ready(const exo_assist_policy_descriptor_t *descriptor,
 			descriptor->required_gait_valid_flags) {
 		return false;
 	}
+    /* Provisional observer phases are displayable before stable acquisition.
+     * Legacy phase-based policies still require confirmed bilateral readiness. */
+    const uint32_t phase_flags = EXO_GAIT_VALID_LEFT_PHASE | EXO_GAIT_VALID_RIGHT_PHASE;
+    if ((descriptor->required_gait_valid_flags & phase_flags) != 0U && !gait->valid) {
+        return false;
+    }
 	if (descriptor->minimum_gait_confidence_01 <= 0.0f) {
 		return true;
 	}
@@ -811,8 +843,22 @@ esp_err_t exo_assist_process_tick(const exo_sensor_snapshot_t *sensors,
 	if (active_valid &&
 		active.requested_execution_state != EXO_ASSIST_EXEC_DISABLED &&
 		(!strategy_ready || !sensors_ready || !gait_ready)) {
-		memset(&s_policy_workspace, 0, sizeof(s_policy_workspace));
-		s_runtime_activation_epoch = 0U;
+        const uint32_t hard_gait=EXO_GAIT_QUALITY_LEFT_INPUT_INVALID |
+            EXO_GAIT_QUALITY_RIGHT_INPUT_INVALID | EXO_GAIT_QUALITY_COORDINATE_RESET |
+            EXO_GAIT_QUALITY_TIME_OR_SEQUENCE_ROLLBACK;
+        bool phase_pause=active.strategy_id==EXO_ASSIST_STRATEGY_PHASE_PROFILE &&
+            strategy_ready && sensors_ready && s_runtime_activation_epoch==activation_epoch &&
+            gait->state!=EXO_GAIT_STATE_STANDING && !(gait->quality_flags&hard_gait);
+        if(phase_pause) {
+            /* A short prediction expiry must zero torque without forgetting
+             * already observed post-START events. Recovery still slews from 0.
+             * Sensor/coordinate faults and standing restart full acquisition. */
+            phase_profile_workspace_t *p=(phase_profile_workspace_t *)&s_policy_workspace;
+            p->previous_left_nm=p->previous_right_nm=0;
+        } else {
+            memset(&s_policy_workspace,0,sizeof(s_policy_workspace));
+            s_runtime_activation_epoch=0U;
+        }
 	}
 
 	if (active_valid) {

@@ -91,7 +91,7 @@ TELEMETRY_FRAME_SIZE = 20
 TELEMETRY_CHANNELS_MASK = 0x007F
 TELEMETRY_DEFAULT_RATE_HZ = 20
 TELEMETRY_DEFAULT_CHANNEL_MASK = 0x0078
-TELEMETRY_RING_CAPACITY = 32
+TELEMETRY_RING_CAPACITIES = (16, 32)
 
 CHANNEL_POSITION = 0x01
 CHANNEL_VELOCITY = 0x02
@@ -205,7 +205,7 @@ def parse_telemetry_status(frame: Frame) -> TelemetryStatus:
     require(rate in (5, 10, 20), "invalid telemetry rate")
     require(mask != 0 and (mask & ~TELEMETRY_CHANNELS_MASK) == 0, "invalid mask")
     require(queued <= capacity, "queued samples exceed queue capacity")
-    require(capacity == TELEMETRY_RING_CAPACITY, "unexpected ring capacity")
+    require(capacity in TELEMETRY_RING_CAPACITIES, "unexpected ring capacity")
     require(not streaming or stream != 0, "active stream sequence must be nonzero")
     return TelemetryStatus(
         bool(streaming), rate, mask, stream, notify_count, dropped, queued, capacity

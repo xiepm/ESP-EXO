@@ -43,7 +43,7 @@ static int asynchronous_speed_pause_case(bool prolonged,bool invalid) {
         if(n>=1000) {
             if((n-1000)%3==0) {
                 held=in;
-                if(n<(prolonged?1015U:1010U))held.velocity_deg_s[0]=-450;
+                if(n<(prolonged?1015U:1010U))held.velocity_deg_s[0]=-650;
             }
             in.position_deg[0]=held.position_deg[0];
             in.velocity_deg_s[0]=held.velocity_deg_s[0];
@@ -84,7 +84,7 @@ int main(void) {
     for(unsigned n=0;n<3000;n++) {
         exo_adaptive_input_t in=sample(n);
         bool spike=n>=1000&&n%100>=20&&n%100<25;
-        if(spike)in.velocity_deg_s[0]=-450;
+        if(spike)in.velocity_deg_s[0]=-650;
         CHECK(exo_adaptive_engine_update(&e,&in,&out));
         if(n>=1000) {
             CHECK(!out.leg[0].rearm_required&&out.leg[0].locked);
@@ -100,7 +100,7 @@ int main(void) {
     for(unsigned k=10;k<30;k++)CHECK(positive[k]>0&&negative[k]>0);
     /* Sustained overspeed still drops capture and fade; never commands outside. */
     for(unsigned n=3000;n<3020;n++) {
-        exo_adaptive_input_t in=sample(n);in.velocity_deg_s[0]=450;
+        exo_adaptive_input_t in=sample(n);in.velocity_deg_s[0]=650;
         CHECK(exo_adaptive_engine_update(&e,&in,&out));CHECK(out.leg[0].limited_nm==0);
     }
     CHECK(out.leg[0].lambda==0&&!out.leg[0].locked);
@@ -109,8 +109,8 @@ int main(void) {
     /* Missing feedback DURING a short speed pause must remain a hard latch. */
     for(unsigned n=4000;n<4300;n++) {
         exo_adaptive_input_t in=sample(n);
-        if(n==4000)in.velocity_deg_s[0]=450;
-        if(n==4001){in.valid[0]=false;in.velocity_deg_s[0]=450;}
+        if(n==4000)in.velocity_deg_s[0]=650;
+        if(n==4001){in.valid[0]=false;in.velocity_deg_s[0]=650;}
         CHECK(exo_adaptive_engine_update(&e,&in,&out));
         if(n>=4001)CHECK(out.leg[0].rearm_required&&out.leg[0].limited_nm==0);
     }

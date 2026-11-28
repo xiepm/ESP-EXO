@@ -71,3 +71,15 @@ test('segment limit never silently overwrites beginning or claims a continuing c
  assert.equal(r.meta.count,MAX_RECORDING_SAMPLES);assert.ok(r.meta.endedAt);
  assert.equal(r.samples()[0].sampleSequence,0);assert.match(r.meta.endReason,/72000/);
 });
+
+test('CSV records velocity source without rewriting legacy velocity samples',()=>{
+ for(const [version,source] of [[37,'motor_reported'],[38,'position_estimate']]) {
+  const meta={startedAt:'2026-11-17T00:00:00.000Z',context:{info:{firmware:[0,11,version]}},events:[]};
+  const csv=recordingText(meta,[sample(1,{leftVelocityDegS:6.3,rightVelocityDegS:0})],'csv');
+  const rows=csv.trim().split('\r\n').map(line=>line.split(',').map(c=>c.replace(/^"|"$/g,'')));
+  assert.equal(rows[1][rows[0].indexOf('velocitySource')],source);
+  assert.equal(rows[1][rows[0].indexOf('leftVelocityDegS')],'6.3');
+  assert.equal(rows[1][rows[0].indexOf('rightVelocityDegS')],'0');
+  assert.equal(rows[0].length,rows[1].length);
+ }
+});

@@ -1,0 +1,834 @@
+[
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 377,
+    "timestampMs": 222946,
+    "receivedIsoTime": "2026-11-28T08:32:52.639Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 25.783100780887047,
+    "rightPositionDeg": -0.8021409131831526,
+    "leftVelocityDegS": 108.86198107485642,
+    "rightVelocityDegS": -51.56620156177409,
+    "leftMotorTorqueNm": -0.017,
+    "rightMotorTorqueNm": 0.149,
+    "leftPhasePercent": 92.33,
+    "rightPhasePercent": 49.68,
+    "leftConfidencePercent": 93.14,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 0,
+        "resetMs": 0,
+        "count": 0,
+        "estimatorReasons": 0,
+        "observationReasons": 0
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 127,
+        "outputMs": 222946,
+        "referencePercent": 91.83,
+        "frequencyHz": 0.886,
+        "sampleAgeMs": 4,
+        "state": 2,
+        "windowFlags": 0
+      },
+      {
+        "flags": 79,
+        "outputMs": 222946,
+        "referencePercent": null,
+        "frequencyHz": 1.117,
+        "sampleAgeMs": 12,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 7,
+        "frequencyHz": 0.916,
+        "frequencyRateHzS": 0.016,
+        "uncertaintyPercent": 13.6,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 3.6,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 51,
+      "leftPhasePercent": 92.33,
+      "rightPhasePercent": 49.68
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": 93.61,
+    "rightTimePhasePercent": 47.56,
+    "leftGeometryPhasePercent": 80.65,
+    "rightGeometryPhasePercent": 37.95
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 378,
+    "timestampMs": 223056,
+    "receivedIsoTime": "2026-11-28T08:32:52.788Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 28.189523520436506,
+    "rightPositionDeg": -5.500394833255903,
+    "leftVelocityDegS": 0,
+    "rightVelocityDegS": -42.97183463481174,
+    "leftMotorTorqueNm": 0.146,
+    "rightMotorTorqueNm": 0.049,
+    "leftPhasePercent": null,
+    "rightPhasePercent": 60.17,
+    "leftConfidencePercent": 93.14,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 0,
+        "resetMs": 0,
+        "count": 0,
+        "estimatorReasons": 0,
+        "observationReasons": 0
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 127,
+        "outputMs": 223056,
+        "referencePercent": 1.27,
+        "frequencyHz": 0.88,
+        "sampleAgeMs": 4,
+        "state": 2,
+        "windowFlags": 0
+      },
+      {
+        "flags": 79,
+        "outputMs": 223056,
+        "referencePercent": null,
+        "frequencyHz": 1.181,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 7,
+        "frequencyHz": 0.916,
+        "frequencyRateHzS": 0.016,
+        "uncertaintyPercent": 14.4,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": false,
+        "cycleWait": true,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 3.8,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 35,
+      "leftPhasePercent": 2.38,
+      "rightPhasePercent": 60.17
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": 99.99,
+    "rightTimePhasePercent": 58.67,
+    "leftGeometryPhasePercent": 97.3,
+    "rightGeometryPhasePercent": 42.67
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 379,
+    "timestampMs": 223156,
+    "receivedIsoTime": "2026-11-28T08:32:52.848Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 23.835044277442247,
+    "rightPositionDeg": -7.161972439135291,
+    "leftVelocityDegS": -107.71606548459478,
+    "rightVelocityDegS": -6.875493541569878,
+    "leftMotorTorqueNm": 0.039,
+    "rightMotorTorqueNm": 0.089,
+    "leftPhasePercent": 11.78,
+    "rightPhasePercent": 69.73,
+    "leftConfidencePercent": 99.17,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 0,
+        "resetMs": 0,
+        "count": 0,
+        "estimatorReasons": 0,
+        "observationReasons": 0
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 63,
+        "outputMs": 223156,
+        "referencePercent": 8.82,
+        "frequencyHz": 0.88,
+        "sampleAgeMs": 36,
+        "state": 2,
+        "windowFlags": 4
+      },
+      {
+        "flags": 79,
+        "outputMs": 223156,
+        "referencePercent": null,
+        "frequencyHz": 1.175,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 7,
+        "frequencyHz": 0.912,
+        "frequencyRateHzS": -0.018,
+        "uncertaintyPercent": 7.2,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": true,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 3.8,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 51,
+      "leftPhasePercent": 11.78,
+      "rightPhasePercent": 69.73
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": 9.11,
+    "rightTimePhasePercent": 68.35,
+    "leftGeometryPhasePercent": 9.24,
+    "rightGeometryPhasePercent": 48.18
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 380,
+    "timestampMs": 223256,
+    "receivedIsoTime": "2026-11-28T08:32:52.998Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 16.443888720254627,
+    "rightPositionDeg": -9.85487407625016,
+    "leftVelocityDegS": -89.95437383553926,
+    "rightVelocityDegS": 0,
+    "leftMotorTorqueNm": 0.248,
+    "rightMotorTorqueNm": -0.111,
+    "leftPhasePercent": null,
+    "rightPhasePercent": 79.26,
+    "leftConfidencePercent": 0,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 76,
+        "resetMs": 223176,
+        "count": 1,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 79,
+        "outputMs": 223256,
+        "referencePercent": null,
+        "frequencyHz": 1.004,
+        "sampleAgeMs": 4,
+        "state": 1,
+        "windowFlags": 3
+      },
+      {
+        "flags": 79,
+        "outputMs": 223256,
+        "referencePercent": null,
+        "frequencyHz": 1.144,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 0,
+        "frequencyHz": null,
+        "frequencyRateHzS": null,
+        "uncertaintyPercent": null,
+        "state": 4,
+        "mode": 0,
+        "referenceValid": false,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 4,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 34,
+      "leftPhasePercent": null,
+      "rightPhasePercent": 79.26
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": null,
+    "rightTimePhasePercent": 77.7,
+    "leftGeometryPhasePercent": null,
+    "rightGeometryPhasePercent": 49.82
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 381,
+    "timestampMs": 223356,
+    "receivedIsoTime": "2026-11-28T08:32:53.058Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 4.698253920072751,
+    "rightPositionDeg": 5.271211715203574,
+    "leftVelocityDegS": 0,
+    "rightVelocityDegS": 222.88058230589024,
+    "leftMotorTorqueNm": 0.011,
+    "rightMotorTorqueNm": -0.422,
+    "leftPhasePercent": null,
+    "rightPhasePercent": 88.82,
+    "leftConfidencePercent": 0,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 76,
+        "resetMs": 223176,
+        "count": 1,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 79,
+        "outputMs": 223356,
+        "referencePercent": null,
+        "frequencyHz": 1.047,
+        "sampleAgeMs": 4,
+        "state": 1,
+        "windowFlags": 1
+      },
+      {
+        "flags": 79,
+        "outputMs": 223356,
+        "referencePercent": null,
+        "frequencyHz": 1.122,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 0,
+        "frequencyHz": null,
+        "frequencyRateHzS": null,
+        "uncertaintyPercent": null,
+        "state": 4,
+        "mode": 0,
+        "referenceValid": false,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 4.2,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 34,
+      "leftPhasePercent": null,
+      "rightPhasePercent": 88.82
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": null,
+    "rightTimePhasePercent": 87.25,
+    "leftGeometryPhasePercent": null,
+    "rightGeometryPhasePercent": 68.79
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 382,
+    "timestampMs": 223456,
+    "receivedIsoTime": "2026-11-28T08:32:53.148Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": 1.3178029288008934,
+    "rightPositionDeg": 24.637185190625402,
+    "leftVelocityDegS": -20.626480624709636,
+    "rightVelocityDegS": 164.43888720254628,
+    "leftMotorTorqueNm": 0.349,
+    "rightMotorTorqueNm": 0.063,
+    "leftPhasePercent": null,
+    "rightPhasePercent": 98.36,
+    "leftConfidencePercent": 0,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 76,
+        "resetMs": 223176,
+        "count": 1,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 79,
+        "outputMs": 223456,
+        "referencePercent": null,
+        "frequencyHz": 1.126,
+        "sampleAgeMs": 4,
+        "state": 1,
+        "windowFlags": 1
+      },
+      {
+        "flags": 79,
+        "outputMs": 223456,
+        "referencePercent": null,
+        "frequencyHz": 1.145,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 0,
+        "frequencyHz": null,
+        "frequencyRateHzS": null,
+        "uncertaintyPercent": null,
+        "state": 4,
+        "mode": 0,
+        "referenceValid": false,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 4.4,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": false,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 34,
+      "leftPhasePercent": null,
+      "rightPhasePercent": 98.36
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": null,
+    "rightTimePhasePercent": 96.89,
+    "leftGeometryPhasePercent": null,
+    "rightGeometryPhasePercent": 78.39
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 383,
+    "timestampMs": 223556,
+    "receivedIsoTime": "2026-11-28T08:32:53.268Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": -4.5263665815335035,
+    "rightPositionDeg": 31.627270291221443,
+    "leftVelocityDegS": -68.18197762056796,
+    "rightVelocityDegS": 17.761691649055518,
+    "leftMotorTorqueNm": 0.08,
+    "rightMotorTorqueNm": 0.034,
+    "leftPhasePercent": null,
+    "rightPhasePercent": null,
+    "leftConfidencePercent": 0,
+    "rightConfidencePercent": 97.58,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 76,
+        "resetMs": 223176,
+        "count": 1,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 79,
+        "outputMs": 223556,
+        "referencePercent": null,
+        "frequencyHz": 1.163,
+        "sampleAgeMs": 4,
+        "state": 1,
+        "windowFlags": 1
+      },
+      {
+        "flags": 79,
+        "outputMs": 223556,
+        "referencePercent": null,
+        "frequencyHz": 1.159,
+        "sampleAgeMs": 4,
+        "state": 3,
+        "windowFlags": 1
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 0,
+        "frequencyHz": null,
+        "frequencyRateHzS": null,
+        "uncertaintyPercent": null,
+        "state": 4,
+        "mode": 0,
+        "referenceValid": false,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.955,
+        "frequencyRateHzS": -0.022,
+        "uncertaintyPercent": 4.6,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": false,
+        "cycleWait": true,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 2,
+      "leftPhasePercent": null,
+      "rightPhasePercent": 7.9
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": null,
+    "rightTimePhasePercent": 99.99,
+    "leftGeometryPhasePercent": null,
+    "rightGeometryPhasePercent": 93
+  },
+  {
+    "webSession": 1,
+    "streamSequence": 1,
+    "sampleSequence": 384,
+    "timestampMs": 223646,
+    "receivedIsoTime": "2026-11-28T08:32:53.362Z",
+    "receivedChannelMask": 511,
+    "outputAllowed": true,
+    "realOutputEnabled": false,
+    "systemState": 3,
+    "droppedSincePrevious": false,
+    "activationEpochLow16": 2,
+    "leftPositionDeg": -7.62033867523995,
+    "rightPositionDeg": 28.01763618189726,
+    "leftVelocityDegS": -6.302535746439056,
+    "rightVelocityDegS": -99.12169855763241,
+    "leftMotorTorqueNm": 0.013,
+    "rightMotorTorqueNm": 0.287,
+    "leftPhasePercent": null,
+    "rightPhasePercent": 13.61,
+    "leftConfidencePercent": 0,
+    "rightConfidencePercent": 93.22,
+    "leftAssistSuggestionNm": null,
+    "rightAssistSuggestionNm": null,
+    "leftAppliedTorqueNm": 0,
+    "rightAppliedTorqueNm": 0,
+    "resetSummaryConflictMask": 0,
+    "resetSummary": [
+      {
+        "flags": 76,
+        "resetMs": 223176,
+        "count": 1,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      },
+      {
+        "flags": 76,
+        "resetMs": 219926,
+        "count": 3,
+        "estimatorReasons": 1,
+        "observationReasons": 4096
+      }
+    ],
+    "afoSummaryConflictMask": 0,
+    "afoSummary": [
+      {
+        "flags": 79,
+        "outputMs": 223646,
+        "referencePercent": null,
+        "frequencyHz": 1.15,
+        "sampleAgeMs": 4,
+        "state": 1,
+        "windowFlags": 1
+      },
+      {
+        "flags": 79,
+        "outputMs": 223646,
+        "referencePercent": null,
+        "frequencyHz": 1.132,
+        "sampleAgeMs": 12,
+        "state": 3,
+        "windowFlags": 5
+      }
+    ],
+    "phaseDynamicsConflictMask": 0,
+    "phaseDynamics": [
+      {
+        "flags": 0,
+        "frequencyHz": null,
+        "frequencyRateHzS": null,
+        "uncertaintyPercent": null,
+        "state": 4,
+        "mode": 0,
+        "referenceValid": false,
+        "cycleWait": false,
+        "softTimeout": false
+      },
+      {
+        "flags": 7,
+        "frequencyHz": 0.939,
+        "frequencyRateHzS": -0.031,
+        "uncertaintyPercent": 5.2,
+        "state": 2,
+        "mode": 1,
+        "referenceValid": true,
+        "cycleWait": true,
+        "softTimeout": false
+      }
+    ],
+    "phaseCoreConflict": false,
+    "phaseCore": {
+      "flags": 34,
+      "leftPhasePercent": null,
+      "rightPhasePercent": 13.61
+    },
+    "phaseTraceExpected": true,
+    "phaseTraceConflictMask": 0,
+    "afoAuxExpected": true,
+    "afoAuxConflictMask": 0,
+    "leftTimePhasePercent": null,
+    "rightTimePhasePercent": 7.41,
+    "leftGeometryPhasePercent": null,
+    "rightGeometryPhasePercent": 6.33
+  }
+]

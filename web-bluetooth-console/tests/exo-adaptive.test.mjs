@@ -178,7 +178,7 @@ test('0.11.21 recognizes walking strategy 11 with the existing 15 Nm workflow',(
   assert.equal(supportsAdaptiveBenchActive(identity),true);
   assert.equal(adaptiveNominalMaximumNm(identity),15);
   assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:10}),false);
-  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,24]}),false);
+  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,49]}),false);
 });
 test('AFO default configuration equals delivery JSON and independently verified Python/C 196-byte golden',async()=>{
   const defaults=adaptiveDefaults();
@@ -219,7 +219,7 @@ test('adaptive version guard requires actual known firmware and assist capabilit
   assert.equal(supportsAdaptive([0,11,1],0xff7f),true);
   assert.equal(supportsAdaptive([0,11,2],0xff7f),true);
   assert.equal(supportsAdaptive([0,11,3],0xff7f),true);
-  for(const firmware of [[],[0,10,13],[0,11,24]]) assert.equal(supportsAdaptive(firmware,0xff7f),false);
+  for(const firmware of [[],[0,10,13],[0,11,49]]) assert.equal(supportsAdaptive(firmware,0xff7f),false);
   assert.equal(supportsAdaptive([0,11,0],0xff7f & ~Capability.ASSIST_CONFIGURATION),false);
 });
 
@@ -246,7 +246,7 @@ test('walking 0.11.8 selects/saves the same payload, with version 7 readback and
   assert.deepEqual([...encodeAssistConfigWithLimitPayload(c,.5)],[1,5,2,5,0,0,0,0,244,1]);
   assert.equal(supportsAdaptiveBenchActive({...identity,strategyId:5,strategyVersion:7}),true);
   assert.equal(supportsAdaptiveBenchActive({...identity,strategyId:5,strategyVersion:6}),false);
-  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,24]}),false);
+  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,49]}),false);
   assert.equal(supportsAdaptiveBenchActive({...identity,capabilities:0}),false);
 });
 
@@ -379,5 +379,23 @@ test('0.11.17 RS01 regular AFO accepts15Nm and retains older firmware ceilings',
   assert.equal(adaptiveNominalMaximumNm(identity),15);
   assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:11}),false);
   assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,21]}),false);
-  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,24]}),false);
+  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,49]}),false);
+});
+
+test('0.11.26 observer revision keeps strategy14; wrong strategy and future firmware are rejected',()=>{
+  const identity={firmware:[0,11,26],capabilities:0xff7f,strategyId:5,strategyVersion:14,offBodyBench:false};
+  assert.equal(supportsAdaptive(identity.firmware,identity.capabilities),true);
+  assert.equal(supportsAdaptiveBenchActive(identity),true);
+  assert.equal(adaptiveNominalMaximumNm(identity),15);
+  assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:15}),false);
+  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,49]}),false);
+});
+
+test('0.11.27 BLE repair retains strategy14 and known firmware gating',()=>{
+  const identity={firmware:[0,11,27],capabilities:0xff7f,strategyId:5,strategyVersion:14,offBodyBench:false};
+  assert.equal(supportsAdaptive(identity.firmware,identity.capabilities),true);
+  assert.equal(supportsAdaptiveBenchActive(identity),true);
+  assert.equal(adaptiveNominalMaximumNm(identity),15);
+  assert.equal(supportsAdaptiveBenchActive({...identity,strategyVersion:15}),false);
+  assert.equal(supportsAdaptiveBenchActive({...identity,firmware:[0,11,49]}),false);
 });

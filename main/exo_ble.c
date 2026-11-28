@@ -35,6 +35,11 @@
 #include "exo_assist.h"
 #include "exo_adaptive_runtime.h"
 #include "exo_ble_protocol.h"
+#include "exo_observation_wire.h"
+#if CONFIG_EXO_OBSERVATION_SHADOW
+#include "exo_observation_runtime.h"
+#endif
+#include "exo_ble_transport.h"
 #include "exo_command_composer.h"
 #include "exo_config.h"
 #include "exo_control_loop.h"
@@ -62,23 +67,22 @@
 
 #define EXO_BLE_QUEUE_DEPTH 8U
 #define EXO_BLE_CACHE_DEPTH 8U
-#define EXO_BLE_TASK_STACK_BYTES 4096U
+#define EXO_BLE_TASK_STACK_BYTES 6144U
 #define EXO_BLE_TASK_PRIORITY 5U
 #define EXO_BLE_TASK_CORE 0
 #define EXO_BLE_TELEMETRY_TASK_STACK_BYTES 4096U
 #define EXO_BLE_TELEMETRY_TASK_PRIORITY 4U
 #define EXO_BLE_TELEMETRY_TASK_CORE 0
 #define EXO_BLE_TELEMETRY_POLL_MS 5U
-#define EXO_BLE_TELEMETRY_BUFFER_WAIT_MS 50U
-#define EXO_BLE_TELEMETRY_FRAME_RETRY_BUDGET_MS 1000U
-#define EXO_BLE_TELEMETRY_INTER_FRAME_DELAY_MS 10U
+#define EXO_BLE_TELEMETRY_BUFFER_WAIT_MS 5U
+
 #define EXO_BLE_DEFAULT_ATT_MTU 23U
-#define EXO_BLE_NOTIFY_RETRY_COUNT 3U
+#define EXO_BLE_NOTIFY_RETRY_COUNT 26U /* At most 250 ms of buffer backpressure. */
 #define EXO_BLE_NOTIFY_RETRY_DELAY_MS 10U
 
 #define EXO_FIRMWARE_VERSION_MAJOR 0U
 #define EXO_FIRMWARE_VERSION_MINOR 11U
-#define EXO_FIRMWARE_VERSION_PATCH 23U
+#define EXO_FIRMWARE_VERSION_PATCH 48U
 
 _Static_assert(EXO_BLE_ASSIST_TORQUE_HARD_MAX_MNM ==
 			   EXO_PHASE_PROFILE_TORQUE_HARD_MAX_MNM,
@@ -172,6 +176,8 @@ static uint8_t s_own_addr_type = BLE_OWN_ADDR_PUBLIC;
 
 /* 连接状态与诊断计数由 GAP、GATT 回调和 worker 共享，访问时使用 s_lock。 */
 static exo_ble_snapshot_t s_snapshot;
+static uint16_t s_telemetry_batch_stream; /* Protected by s_lock; opt-in per stream. */
+static bool s_response_sending; /* Protected by s_lock; one command worker. */
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 _Static_assert(EXO_BLE_PROTOCOL_MAX_FRAME_SIZE <= 20U,
@@ -505,6 +511,9 @@ wire_gait_state(exo_gait_estimator_state_t state) {
 
 static exo_ble_wire_gait_origin_t
 wire_gait_origin(exo_gait_phase_origin_t origin) {
+    if (origin == EXO_GAIT_PHASE_ORIGIN_INITIAL_CONTACT_ESTIMATE) {
+        return EXO_BLE_GAIT_ORIGIN_INITIAL_CONTACT_ESTIMATE;
+    }
 	if (origin == EXO_GAIT_PHASE_ORIGIN_HIP_FLEXION_PEAK) {
 		return EXO_BLE_GAIT_ORIGIN_HIP_FLEXION_PEAK;
 	}
@@ -1403,9 +1412,107 @@ static bool encode_can_response(uint8_t request_id, uint8_t *response, size_t *l
         EXO_BLE_PROTOCOL_MAX_FRAME_SIZE, length);
 }
 
+static uint16_t chain_unit(float x) {
+    return isfinite(x)?(uint16_t)lroundf(fmaxf(0,fminf(1,x))*10000):UINT16_MAX;
+}
+static uint16_t chain_torque(float x) {
+    return isfinite(x)?(uint16_t)(int16_t)lroundf(fmaxf(-32.767f,fminf(32.767f,x))*1000):0x8000;
+}
+static bool encode_chain_response(const exo_ble_request_t *r,uint8_t *response,size_t *length) {
+    /* Only the BLE command consumer accesses these caches; no control lock is
+     * held during encoding or GATT IO. A stale/token-mismatched page is rejected. */
+    static exo_assist_chain_t cache[2];
+    static uint16_t token[2];static int64_t captured[2];
+    const unsigned side=r->side,page=r->chain_page;
+    int64_t now=esp_timer_get_time();
+    if(page==0) {
+        if(!exo_adaptive_runtime_chain(&cache[side]))
+            return encode_ack(r->opcode,r->request_id,EXO_BLE_RESULT_REJECTED_NOT_READY,0,response,length);
+        if(++token[side]==0)token[side]=1;
+        captured[side]=now;
+    } else if(!captured[side]||r->chain_token!=token[side]||now-captured[side]>5000000) {
+        return encode_ack(r->opcode,r->request_id,EXO_BLE_RESULT_REJECTED_NOT_READY,0,response,length);
+    }
+    const exo_assist_chain_t *x=&cache[side];const exo_adaptive_log_t *l=&x->tick;
+    const exo_adaptive_leg_output_t *o=&l->output.leg[side];
+    const exo_gait_side_diagnostic_t *d=&l->input.gait_diagnostic[side];
+    uint16_t w[6]={0};
+    switch(page) {
+    case 0: {
+        uint32_t ms=(uint32_t)(l->input.timestamp_us/1000);
+        w[0]=(uint16_t)ms;w[1]=(uint16_t)(ms>>16);
+        w[2]=saturate_u16(d->source_age_us/1000);
+        w[3]=(d->data_valid?1:0)|(d->phase_valid?2:0)|(o->data_valid?4:0)|
+            (o->locked?8:0)|(o->direction_allowed?16:0)|(l->command_valid[side]?32:0)|
+            (x->output_gate_open?64:0)|(x->assist_accepted?128:0)|
+            (x->suggestion_valid?256:0)|(l->input.gait_reference_provided?512:0);
+        w[4]=(uint16_t)d->motion;w[5]=x->reject_reason;break;
+    }
+    case 1:
+        w[0]=d->phase_valid?chain_unit(d->prediction_quality):UINT16_MAX;
+        w[1]=d->phase_valid?chain_unit(d->waiting_quality):UINT16_MAX;
+        w[2]=d->phase_valid?chain_unit(l->input.gait_confidence[side]):UINT16_MAX;
+        w[3]=d->period_s>0?chain_unit(d->prediction_error):UINT16_MAX;
+        w[4]=saturate_u16((uint32_t)fmaxf(0,d->period_s*1000));
+        w[5]=saturate_u16((uint32_t)fmaxf(0,d->event_age_s*1000));break;
+    case 2:
+        w[0]=chain_unit(o->lambda);w[1]=chain_unit(o->phase_gain);
+        w[2]=chain_unit(o->motion_gain);w[3]=chain_unit(o->total_gain);
+        w[4]=chain_torque(o->raw_profile_nm);w[5]=chain_torque(o->startup_nm);break;
+    case 3:
+        w[0]=chain_torque(o->quality_nm);w[1]=chain_torque(o->motion_nm);
+        w[2]=chain_torque(o->desired_nm);w[3]=chain_torque(o->limited_nm);
+        w[4]=(uint16_t)o->faults;w[5]=(uint16_t)o->lock_reasons;break;
+    case 4:
+        w[0]=x->suggestion_valid?chain_torque(x->suggestion_nm[side]):0x8000;
+        w[1]=l->command_valid[side]?chain_torque(x->applied_nm[side]):0x8000;
+        w[2]=l->command_valid[side]?chain_torque(l->command_torque_nm[side]):0x8000;
+        w[3]=(uint16_t)l->input.sequence;w[4]=(uint16_t)(l->input.sequence>>16);
+        w[5]=(uint16_t)l->input.permit_epoch;break;
+    }
+    return exo_ble_protocol_encode_assist_chain(r->request_id,side,page,token[side],w,
+        response,EXO_BLE_PROTOCOL_MAX_FRAME_SIZE,length);
+}
+/* BLE consumer owns the cache. All 15 pages share one bilateral publication;
+ * no GATT work or diagnostic formatting runs inside the control task. */
+static bool encode_observation_response(const exo_ble_request_t *r,uint8_t *response,size_t *length) {
+    static exo_motion_observation_t cache;
+    static uint16_t token;
+    static uint8_t state;
+    static int64_t captured;
+    int64_t now=esp_timer_get_time();
+    if(r->chain_page==0) {
+        state=0;memset(&cache,0,sizeof(cache));
+#if CONFIG_EXO_OBSERVATION_SHADOW
+        exo_observation_runtime_snapshot_t snapshot;
+        state=exo_observation_runtime_snapshot(&snapshot)?2:1;
+        if(state==2)cache=snapshot.observation;
+#endif
+        if(++token==0)token=1;
+        captured=now;
+    } else if(state!=2||!captured||r->chain_token!=token||now-captured>5000000) {
+        return encode_ack(r->opcode,r->request_id,EXO_BLE_RESULT_REJECTED_NOT_READY,0,response,length);
+    }
+    uint16_t words[6];
+    if(!exo_observation_wire_pack(&cache,state,r->chain_page,words))return false;
+    return exo_ble_protocol_encode_motion_observation(r->request_id,r->chain_page,token,words,
+        response,EXO_BLE_PROTOCOL_MAX_FRAME_SIZE,length);
+}
 static bool dispatch_request(const exo_ble_request_t *request,
 							 uint8_t *response, size_t *response_len) {
 	switch (request->opcode) {
+    case EXO_BLE_OPCODE_GET_PHASE_STREAM:
+#if CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
+        return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_OK,127,response,response_len);
+#elif CONFIG_EXO_OBSERVATION_SHADOW
+        return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_OK,3,response,response_len);
+#else
+        return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_OK,0,response,response_len);
+#endif
+    case EXO_BLE_OPCODE_GET_MOTION_OBSERVATION:
+        return encode_observation_response(request,response,response_len);
+    case EXO_BLE_OPCODE_GET_ASSIST_CHAIN:
+        return encode_chain_response(request,response,response_len);
     case EXO_BLE_OPCODE_GET_AFO_STATUS: {
         const unsigned side=request->side;
         exo_adaptive_log_t log;exo_adaptive_hard_fault_t first;
@@ -1435,6 +1542,34 @@ static bool dispatch_request(const exo_ble_request_t *request,
             isfinite(p.baseline_deg)?scaled_i32(exo_degrees_to_radians(p.baseline_deg),1000.f):INT32_MIN,
             isfinite(p.current_deg)?scaled_i32(exo_degrees_to_radians(p.current_deg),1000.f):INT32_MIN,
             p.remaining_ms,p.feedback_age_ms,response,EXO_BLE_PROTOCOL_MAX_FRAME_SIZE,response_len);
+    }
+    case EXO_BLE_OPCODE_GET_GAUSSIAN: {
+        exo_assist_snapshot_t assist;if(!exo_assist_get_snapshot(&assist))
+            return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_INTERNAL_ERROR,0,response,response_len);
+        unsigned page=request->gaussian_payload[0];
+        exo_gaussian_shape_t shape=page<2?assist.selected.gaussian:assist.active.gaussian;
+        if(page>=2&&!assist.active_valid)shape.valid=false;
+        response[0]=1;response[1]=request->opcode|0x80;response[2]=request->request_id;response[3]=16;
+        exo_gaussian_wire(&shape,page,response+4);*response_len=20;return true;
+    }
+    case EXO_BLE_OPCODE_STAGE_GAUSSIAN:
+    case EXO_BLE_OPCODE_COMMIT_GAUSSIAN: {
+        static exo_gaussian_stage_t stage;
+        static uint32_t session;
+        portENTER_CRITICAL(&s_lock);uint32_t current=s_snapshot.session_generation;portEXIT_CRITICAL(&s_lock);
+        if(session!=current){memset(&stage,0,sizeof(stage));session=current;}
+        esp_err_t error=ESP_ERR_INVALID_STATE;
+        if(EXO_ADAPTIVE_ASSIST_MODE&&exo_system_try_begin_maintenance()) {
+            if(request->opcode==EXO_BLE_OPCODE_STAGE_GAUSSIAN) {
+                error=exo_gaussian_stage(&stage,request->gaussian_payload,EXO_ADAPTIVE_CONFIG_MAX_MNM)?ESP_OK:ESP_ERR_INVALID_ARG;
+            } else {
+                uint16_t token=request->gaussian_payload[0]|((uint16_t)request->gaussian_payload[1]<<8);
+                if(token&&token==stage.token&&stage.mask==3)error=exo_assist_set_gaussian(&stage.shape);
+                memset(&stage,0,sizeof(stage));
+            }
+            exo_system_end_maintenance();
+        } else memset(&stage,0,sizeof(stage));
+        return encode_ack(request->opcode,request->request_id,assist_error_result(error),0,response,response_len);
     }
 	case EXO_BLE_OPCODE_GET_BOARD_SENSOR: {
         uint8_t flags; uint16_t age; float values[3];
@@ -1623,19 +1758,29 @@ static bool dispatch_request(const exo_ble_request_t *request,
 		return encode_ack(request->opcode, request->request_id, result, detail,
 						  response, response_len);
 	}
-	case EXO_BLE_OPCODE_START_TELEMETRY:
-		if (!telemetry_transport_ready()) {
-			return encode_ack(request->opcode, request->request_id,
-							  EXO_BLE_RESULT_REJECTED_NOT_READY, 0U, response,
-							  response_len);
-		}
-		return encode_ack(
-			request->opcode, request->request_id,
-			exo_telemetry_start(request->telemetry_start.rate_hz,
-								request->telemetry_start.channel_mask, NULL)
-				? EXO_BLE_RESULT_OK
-				: EXO_BLE_RESULT_INVALID_PAYLOAD,
-			0U, response, response_len);
+    case EXO_BLE_OPCODE_START_TELEMETRY: {
+        if (!telemetry_transport_ready())
+            return encode_ack(request->opcode, request->request_id,
+                              EXO_BLE_RESULT_REJECTED_NOT_READY, 0U, response, response_len);
+        uint16_t stream = 0U;
+#if !CONFIG_EXO_OBSERVATION_SHADOW
+        if(request->telemetry_start.observation_phases)
+            return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_REJECTED_NOT_READY,0,response,response_len);
+#endif
+        #if !CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
+        if(request->telemetry_start.phase_trace)
+            return encode_ack(request->opcode,request->request_id,EXO_BLE_RESULT_REJECTED_NOT_READY,0,response,response_len);
+#endif
+        bool ok = exo_telemetry_start_auxiliary(request->telemetry_start.rate_hz,
+            request->telemetry_start.channel_mask,request->telemetry_start.assist_diagnostics,
+            request->telemetry_start.observation_phases,request->telemetry_start.phase_trace,request->telemetry_start.auxiliary_afo,&stream);
+        portENTER_CRITICAL(&s_lock);
+        s_telemetry_batch_stream = ok && request->telemetry_start.batch_notifications ? stream : 0U;
+        portEXIT_CRITICAL(&s_lock);
+        return encode_ack(request->opcode, request->request_id,
+                          ok ? EXO_BLE_RESULT_OK : EXO_BLE_RESULT_INVALID_PAYLOAD,
+                          0U, response, response_len);
+    }
 	case EXO_BLE_OPCODE_STOP_TELEMETRY:
 		return encode_ack(request->opcode, request->request_id,
 						  exo_telemetry_stop()
@@ -1681,7 +1826,7 @@ static void record_notify_result(bool success) {
  * 把旧连接的响应发给新连接；内存暂缺或发送失败时按固定次数短暂重试。
  * rc==0 表示 NimBLE 已接受发送，后续空口发送失败另由 NOTIFY_TX 事件计数。
  */
-static bool notify_response(uint32_t generation, uint16_t connection,
+static bool notify_response_impl(uint32_t generation, uint16_t connection,
 							const uint8_t *response, uint8_t response_len) {
 	if (response == NULL || response_len == 0U ||
 		response_len > EXO_BLE_PROTOCOL_MAX_FRAME_SIZE) {
@@ -1717,6 +1862,20 @@ static bool notify_response(uint32_t generation, uint16_t connection,
 	return false;
 }
 
+/* Reserve newly freed transport buffers for responses while telemetry is busy.
+ * The wrapper also clears the flag on every early return in the sender. */
+static bool notify_response(uint32_t generation, uint16_t connection,
+                            const uint8_t *response, uint8_t response_len) {
+    portENTER_CRITICAL(&s_lock);
+    s_response_sending = true;
+    portEXIT_CRITICAL(&s_lock);
+    const bool sent = notify_response_impl(generation, connection, response, response_len);
+    portENTER_CRITICAL(&s_lock);
+    s_response_sending = false;
+    portEXIT_CRITICAL(&s_lock);
+    return sent;
+}
+
 /* 遥测任务每次发送前都获取一份会话令牌，断连后旧令牌立即失效。 */
 static bool get_telemetry_session(uint32_t *generation, uint16_t *connection) {
 	if (generation == NULL || connection == NULL) {
@@ -1743,17 +1902,13 @@ static bool telemetry_session_is_current(uint32_t generation,
 	return current;
 }
 
-/*
- * 遥测 Notify 的重试严格限定在低优先级任务内，100 Hz 控制任务不会等待 BLE。
- * Windows/Web Bluetooth 的链路偶尔会让 NimBLE 暂时没有可用 mbuf。分配失败
- * 时不丢掉已经出队的样本，而是保留当前通道，等待任一旧 Telemetry Notify
- * 完成后再提交。1 秒预算小于 32 样本环在 20 Hz 下可吸收的 1.6 秒积压；若
- * 整条链路持续堵塞到超时，才显式丢弃。所有等待只发生在本低优先级任务。
- */
-static bool notify_telemetry_frame(uint32_t generation, uint16_t connection,
+/* Low-priority retries share ONE sample age deadline across all channels.
+ * A slow link must never drain seconds of historical data into a live display. */
+static bool notify_telemetry_frame_until(uint32_t generation, uint16_t connection,
 								   uint16_t stream_sequence,
-								   const uint8_t *frame, uint8_t frame_len) {
-	if (frame == NULL || frame_len != EXO_BLE_TELEMETRY_FRAME_SIZE) {
+								   const uint8_t *frame, uint8_t frame_len, uint32_t timestamp_ms, uint32_t max_age_ms) {
+    if (frame == NULL || frame_len == 0U || frame_len > 7U * EXO_BLE_TELEMETRY_FRAME_SIZE ||
+        frame_len % EXO_BLE_TELEMETRY_FRAME_SIZE != 0U) {
 		portENTER_CRITICAL(&s_lock);
 		++s_snapshot.telemetry_notify_failure_count;
 		portEXIT_CRITICAL(&s_lock);
@@ -1761,11 +1916,10 @@ static bool notify_telemetry_frame(uint32_t generation, uint16_t connection,
 	}
 	/* 清除过去已处理的完成事件；之后的事件才可能为本次背压释放空间。 */
 	(void)ulTaskNotifyTake(pdTRUE, 0U);
-	const int64_t retry_deadline_us =
-		esp_timer_get_time() +
-		(int64_t)EXO_BLE_TELEMETRY_FRAME_RETRY_BUDGET_MS * 1000;
 	unsigned attempt = 0U;
-	for (;;) {
+    for (;;) {
+        if ((uint32_t)((uint64_t)esp_timer_get_time() / 1000U - timestamp_ms) >=
+            max_age_ms) break;
 		if (!telemetry_session_is_current(generation, connection)) {
 			return false;
 		}
@@ -1774,6 +1928,13 @@ static bool notify_telemetry_frame(uint32_t generation, uint16_t connection,
 			status.stream_sequence != stream_sequence) {
 			return false;
 		}
+        portENTER_CRITICAL(&s_lock);
+        const bool response_pending = s_response_sending;
+        portEXIT_CRITICAL(&s_lock);
+        if (response_pending || uxQueueMessagesWaiting(s_command_queue) > 0U) {
+            vTaskDelay(pdMS_TO_TICKS(EXO_BLE_TELEMETRY_POLL_MS));
+            continue;
+        }
 		struct os_mbuf *packet = ble_hs_mbuf_from_flat(frame, frame_len);
 		const bool allocation_failed = packet == NULL;
 		const int rc = allocation_failed
@@ -1797,13 +1958,11 @@ static bool notify_telemetry_frame(uint32_t generation, uint16_t connection,
 		}
 		portEXIT_CRITICAL(&s_lock);
 		if (rc == 0) {
-			exo_telemetry_note_notify_success(stream_sequence);
+            for (unsigned offset = 0U; offset < frame_len; offset += EXO_BLE_TELEMETRY_FRAME_SIZE)
+                exo_telemetry_note_notify_success(stream_sequence);
 			return true;
 		}
 		++attempt;
-		if (esp_timer_get_time() >= retry_deadline_us) {
-			break;
-		}
 		(void)ulTaskNotifyTake(pdTRUE,
 							   pdMS_TO_TICKS(EXO_BLE_TELEMETRY_BUFFER_WAIT_MS));
 	}
@@ -1811,6 +1970,12 @@ static bool notify_telemetry_frame(uint32_t generation, uint16_t connection,
 	++s_snapshot.telemetry_notify_exhausted_count;
 	portEXIT_CRITICAL(&s_lock);
 	return false;
+}
+
+static bool notify_telemetry_frame(uint32_t generation,uint16_t connection,uint16_t stream,
+    const uint8_t *frame,uint8_t length,uint32_t timestamp_ms) {
+    return notify_telemetry_frame_until(generation,connection,stream,frame,length,timestamp_ms,
+        EXO_BLE_TELEMETRY_MAX_AGE_MS);
 }
 
 /* 按低位到高位的固定顺序发送，便于网页稳定聚合同 sample_sequence。 */
@@ -1853,8 +2018,9 @@ static void telemetry_task(void *arg) {
 			last_completed_drop_count = 0U;
 		}
 
-		exo_telemetry_sample_t sample;
-		if (!exo_telemetry_pop(&sample)) {
+		static exo_telemetry_sample_t sample;
+		if (!exo_telemetry_pop_fresh(&sample, (uint32_t)((uint64_t)esp_timer_get_time() / 1000U),
+                                     EXO_BLE_TELEMETRY_MAX_AGE_MS)) {
 			continue;
 		}
 		/* 样本出队后仍重查 stream，防止并发 STOP/START 把旧样本发入新流。 */
@@ -1866,7 +2032,12 @@ static void telemetry_task(void *arg) {
 		const bool dropped_since_previous =
 			status.dropped_sample_count != last_completed_drop_count;
 		bool sample_complete = true;
-		bool sent_one_channel = false;
+        portENTER_CRITICAL(&s_lock);
+        const uint8_t capacity = exo_ble_telemetry_batch_capacity(s_snapshot.negotiated_mtu,
+                                                  s_telemetry_batch_stream == sample.stream_sequence);
+        portEXIT_CRITICAL(&s_lock);
+        uint8_t batch[7U * EXO_BLE_TELEMETRY_FRAME_SIZE];
+        uint8_t batch_len = 0U;
 		for (size_t i = 0U; i < sizeof(s_telemetry_channel_order) /
 									sizeof(s_telemetry_channel_order[0]);
 			 ++i) {
@@ -1874,15 +2045,6 @@ static void telemetry_task(void *arg) {
 			if ((status.channel_mask & channel) == 0U) {
 				continue;
 			}
-			/*
-			 * 同一样本的多个 Notify 不在同一调度瞬间突发提交。10 ms 间隔只
-			 * 发生在 BLE 低优先级任务，并且不改变样本自身的时间戳。
-			 */
-			if (sent_one_channel) {
-				vTaskDelay(
-					pdMS_TO_TICKS(EXO_BLE_TELEMETRY_INTER_FRAME_DELAY_MS));
-			}
-			sent_one_channel = true;
 			uint16_t left_value;
 			uint16_t right_value;
 			uint8_t value_flags;
@@ -1916,26 +2078,169 @@ static void telemetry_task(void *arg) {
 				.left_value = left_value,
 				.right_value = right_value,
 			};
-			uint8_t frame[EXO_BLE_TELEMETRY_FRAME_SIZE];
-			size_t frame_len = 0U;
-			if (!exo_ble_protocol_encode_telemetry_sample(
-					&wire, frame, sizeof(frame), &frame_len) ||
-				!notify_telemetry_frame(generation, connection,
-										sample.stream_sequence, frame,
-										(uint8_t)frame_len)) {
-				sample_complete = false;
-			}
-		}
-		if (sample_complete) {
-			/* 只有所有选中通道都提交成功，才把当前 drop 基线向前推进。 */
-			last_completed_drop_count = status.dropped_sample_count;
-		} else {
-			/* STOP/断连导致的中止不归因到一个已经结束的流。 */
-			if (exo_telemetry_get_status(&status) && status.streaming &&
-				status.stream_sequence == sample.stream_sequence) {
-				exo_telemetry_note_transport_drop(sample.stream_sequence);
-			}
-		}
+            size_t frame_len = 0U;
+            if (!exo_ble_protocol_encode_telemetry_sample(&wire, &batch[batch_len],
+                    sizeof(batch) - batch_len, &frame_len)) {
+                sample_complete = false;
+                break;
+            }
+            if(sample.diagnostic_present)batch[batch_len+1]=sample.health_present?5:3; /* Same sample expects diagnostic pages. */
+            if(sample.phase_trace_present)batch[batch_len+1]=sample.auxiliary_expected?13:9;
+            batch_len += (uint8_t)frame_len;
+            if (batch_len == capacity * EXO_BLE_TELEMETRY_FRAME_SIZE) {
+                if (!notify_telemetry_frame(generation, connection, sample.stream_sequence,
+                                            batch, batch_len, sample.timestamp_ms)) {
+                    sample_complete = false;
+                    break;
+                }
+                batch_len = 0U;
+                vTaskDelay(pdMS_TO_TICKS(exo_ble_telemetry_gap_ms(status.rate_hz, status.channel_mask)));
+            }
+        }
+        if (sample_complete && batch_len > 0U)
+            sample_complete = notify_telemetry_frame(generation, connection, sample.stream_sequence,
+                                                     batch, batch_len, sample.timestamp_ms);
+        if(sample_complete && sample.observation_present) {
+            batch_len=0;
+            for(unsigned path=0;path<2&&sample_complete;path++) {
+                uint8_t flags=sample.observed_valid[path]|
+                    (dropped_since_previous?EXO_BLE_TELEMETRY_FLAG_DROPPED:0)|
+                    (uint8_t)((sample.system_state&7U)<<EXO_BLE_TELEMETRY_FLAG_SYSTEM_STATE_SHIFT);
+                if(sample.sample_flags&EXO_TELEMETRY_SAMPLE_FLAG_OUTPUT_ALLOWED)flags|=EXO_BLE_TELEMETRY_FLAG_OUTPUT_ALLOWED;
+                if(sample.sample_flags&EXO_TELEMETRY_SAMPLE_FLAG_REAL_OUTPUT_ENABLED)flags|=EXO_BLE_TELEMETRY_FLAG_REAL_OUTPUT_ENABLED;
+                exo_ble_wire_telemetry_sample_t wire={.channel=EXO_BLE_TELEMETRY_CHANNEL_GAIT_PHASE,
+                    .flags=flags,.stream_sequence=sample.stream_sequence,.sample_sequence=sample.sample_sequence,
+                    .timestamp_ms=sample.timestamp_ms,.activation_epoch_lsb=(uint16_t)sample.activation_epoch,
+                    .left_value=sample.observed_phase[path][0],.right_value=sample.observed_phase[path][1]};
+                size_t length=0;
+                if(!exo_ble_protocol_encode_phase_sample(&wire,path,&batch[batch_len],sizeof(batch)-batch_len,&length)) {sample_complete=false;break;}
+                batch_len+=(uint8_t)length;
+                if(batch_len==capacity*20) {
+                    sample_complete=notify_telemetry_frame(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms);
+                    batch_len=0;
+                }
+            }
+            if(sample_complete&&batch_len)sample_complete=notify_telemetry_frame(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms);
+        }
+        /* Core states precede the large optional trace: both legs fit in a
+         * single notification even at MTU23. Never synthesize from old pages. */
+        if(sample_complete && sample.phase_trace_present) {
+            uint8_t core[20];
+            sample_complete=exo_phase_core_encode(sample.stream_sequence,sample.sample_sequence,
+                sample.timestamp_ms,(uint16_t)sample.activation_epoch,
+                (const uint16_t (*)[EXO_PHASE_TRACE_WORDS])sample.phase_trace,core)&&
+                notify_telemetry_frame(generation,connection,sample.stream_sequence,core,20,sample.timestamp_ms);
+        }
+        if(sample_complete && sample.phase_trace_present) {
+            for(unsigned leg=0;leg<2&&sample_complete;leg++) {
+                unsigned side=(leg+(sample.sample_sequence&1U))&1U;
+                uint8_t dynamics[20];
+                sample_complete=exo_phase_dynamics_encode(sample.stream_sequence,sample.sample_sequence,
+                    sample.timestamp_ms,side,sample.phase_trace[side],dynamics)&&
+                    notify_telemetry_frame(generation,connection,sample.stream_sequence,dynamics,20,sample.timestamp_ms);
+            }
+        }
+        /* Waveform delivery is independent of optional trace/diagnostic pages.
+         * A partial trace is marked by its announced-but-missing pages, never by
+         * pretending that already submitted angle/phase samples were lost. */
+        /* Sticky reset cause and AFO display summary precede ALL optional pages.
+         * MTU 23 is sufficient; each side is independently complete. */
+        batch_len=0;
+        if(sample_complete)for(unsigned kind=0;kind<2&&sample_complete;kind++) {
+            bool present=kind?sample.afo_summary_present:sample.reset_summary_present;
+            if(!present)continue;
+            for(unsigned leg=0;leg<2&&sample_complete;leg++) {
+                unsigned side=(leg+(sample.sample_sequence&1U))&1U;
+                const uint8_t *payload=kind?sample.afo_summary[side]:sample.reset_summary[side];
+                sample_complete=exo_priority_encode(kind?15:14,sample.stream_sequence,sample.sample_sequence,side,payload,&batch[batch_len]);
+                if(!sample_complete)break;
+                batch_len+=20;
+                if(batch_len==capacity*20) {
+                    sample_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,EXO_BLE_TELEMETRY_MAX_AGE_MS);
+                    batch_len=0;
+                }
+            }
+        }
+        if(sample_complete&&batch_len)sample_complete=notify_telemetry_frame_until(generation,connection,
+            sample.stream_sequence,batch,batch_len,sample.timestamp_ms,EXO_BLE_TELEMETRY_MAX_AGE_MS);
+        const bool waveform_complete=sample_complete;
+        bool auxiliary_complete=true;
+        if(waveform_complete)last_completed_drop_count=status.dropped_sample_count;
+        if(sample_complete && sample.phase_trace_present) {
+            batch_len=0;
+            for(unsigned leg=0;leg<2&&sample_complete;leg++) {
+                unsigned side=(leg+(sample.sample_sequence&1U))&1U;
+                unsigned pages=sample.phase_trace[side][1]/5;
+                if(!pages||pages>EXO_PHASE_TRACE_PAGES){sample_complete=false;break;}
+                for(unsigned page=0;page<pages;page++) {
+                    if(!exo_phase_trace_encode(sample.stream_sequence,sample.sample_sequence,side,page,
+                        sample.phase_trace[side],&batch[batch_len])){sample_complete=false;break;}
+                    batch_len+=20;
+                    if(batch_len==capacity*20) {
+                        sample_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+                        batch_len=0;if(!sample_complete)break;vTaskDelay(pdMS_TO_TICKS(1));
+                    }
+                }
+            }
+            if(sample_complete&&batch_len)sample_complete=notify_telemetry_frame_until(generation,connection,
+                sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+        }
+        if(waveform_complete && sample.auxiliary_expected) {
+            const uint16_t (*aux)[EXO_AFO_AUX_WORDS]=exo_telemetry_auxiliary_take(sample.stream_sequence,sample.sample_sequence);
+            bool aux_complete=aux!=NULL;batch_len=0;
+            /* Round robin pages avoids systematically starving one hip. */
+            for(unsigned page=0;page<EXO_AFO_AUX_PAGES&&aux_complete;page++)for(unsigned leg=0;leg<2&&aux_complete;leg++) {
+                unsigned side=(leg+(sample.sample_sequence&1U))&1U;
+                aux_complete=exo_afo_aux_encode(sample.stream_sequence,sample.sample_sequence,side,page,aux[side],&batch[batch_len]);
+                if(!aux_complete)break;
+                batch_len+=20;
+                if(batch_len==capacity*20) {
+                    aux_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+                    batch_len=0;if(aux_complete)vTaskDelay(pdMS_TO_TICKS(1));
+                }
+            }
+            if(aux_complete&&batch_len)aux_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+            /* Missing optional detail does not count a delivered waveform as lost. */
+            auxiliary_complete=aux_complete;
+        }
+        if(sample_complete && sample.diagnostic_present) {
+            batch_len=0;
+            for(unsigned side=0;side<2 && sample_complete;side++)for(unsigned page=0;page<EXO_ASSIST_DIAG_PAGES;page++) {
+                if(!exo_assist_diag_encode(sample.stream_sequence,sample.sample_sequence,side,page,
+                    sample.diagnostic[side],&batch[batch_len])) {sample_complete=false;break;}
+                batch_len+=20;
+                if(batch_len==capacity*20) {
+                    sample_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+                    batch_len=0;
+                    if(!sample_complete)break;
+                    vTaskDelay(pdMS_TO_TICKS(1));
+                }
+            }
+            if(sample_complete&&batch_len)sample_complete=notify_telemetry_frame_until(generation,connection,
+                sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+        }
+        if(sample_complete && sample.health_present) {
+            batch_len=0;
+            for(unsigned page=0;page<EXO_HEALTH_PAGES;page++) {
+                if(!exo_health_encode(sample.stream_sequence,sample.sample_sequence,page,sample.health,&batch[batch_len])){sample_complete=false;break;}
+                batch_len+=20;
+                if(batch_len==capacity*20) {
+                    sample_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+                    batch_len=0;if(!sample_complete)break;vTaskDelay(pdMS_TO_TICKS(1));
+                }
+            }
+            if(sample_complete&&batch_len)sample_complete=notify_telemetry_frame_until(generation,connection,sample.stream_sequence,batch,batch_len,sample.timestamp_ms,exo_ble_telemetry_detail_budget_ms(status.rate_hz));
+        }
+        if(!sample_complete||!auxiliary_complete) {
+            if(exo_telemetry_get_status(&status)&&status.streaming&&status.stream_sequence==sample.stream_sequence) {
+                if(!waveform_complete)exo_telemetry_note_transport_drop(sample.stream_sequence);
+                else {
+                    portENTER_CRITICAL(&s_lock);
+                    ++s_snapshot.telemetry_detail_incomplete_count;
+                    portEXIT_CRITICAL(&s_lock);
+                }
+            }
+        }
 	}
 }
 
@@ -2236,8 +2541,13 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
 			s_snapshot.telemetry_subscribed = false;
 			s_snapshot.connection_handle = event->connect.conn_handle;
 			s_snapshot.negotiated_mtu = EXO_BLE_DEFAULT_ATT_MTU;
+            s_telemetry_batch_stream = 0U;
 			portEXIT_CRITICAL(&s_lock);
-			ESP_LOGI(TAG, "product client connected");
+            const struct ble_gap_upd_params params = {
+                .itvl_min = 12U, .itvl_max = 24U, .latency = 0U, .supervision_timeout = 400U,
+            };
+            const int update_rc = ble_gap_update_params(event->connect.conn_handle, &params);
+            ESP_LOGI(TAG, "product client connected; request 15-30ms interval rc=%d", update_rc);
 		} else {
 			ESP_LOGW(TAG, "connection failed: %d", event->connect.status);
 			start_advertising();
@@ -2255,6 +2565,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
 			s_snapshot.telemetry_subscribed = false;
 			s_snapshot.connection_handle = BLE_HS_CONN_HANDLE_NONE;
 			s_snapshot.negotiated_mtu = EXO_BLE_DEFAULT_ATT_MTU;
+            s_telemetry_batch_stream = 0U;
 		}
 		portEXIT_CRITICAL(&s_lock);
 		(void)exo_telemetry_stop();
@@ -2417,6 +2728,9 @@ esp_err_t exo_ble_init(void) {
 		return ESP_ERR_INVALID_STATE;
 	}
 
+    /* Per-notify INFO logs can block this sender on the USB console. Keep
+     * warnings/errors and our session/transport counters without packet spam. */
+    esp_log_level_set("NimBLE", ESP_LOG_WARN);
 	esp_err_t error = nimble_port_init();
 	if (error != ESP_OK) {
 		return error;

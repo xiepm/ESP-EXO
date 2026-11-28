@@ -5,11 +5,17 @@
 int main(void) {
     exo_adaptive_config_t c=exo_adaptive_walking_preset_for_peak(15);
     REQUIRE(c.leg[0].minimum_angle_deg==-40&&c.leg[0].maximum_angle_deg==90&&
-        c.leg[0].maximum_velocity_deg_s==400);
+        c.leg[0].maximum_velocity_deg_s==600);
+    uint8_t encoded[EXO_ADAPTIVE_CONFIG_BYTES];exo_adaptive_config_t decoded;
+    REQUIRE(exo_adaptive_config_encode(&c,encoded,sizeof(encoded))&&
+        exo_adaptive_config_decode(&decoded,encoded,sizeof(encoded))&&
+        decoded.leg[0].maximum_velocity_deg_s==600&&decoded.leg[1].maximum_velocity_deg_s==600);
+    decoded.leg[0].maximum_velocity_deg_s=600.01f;
+    REQUIRE(!exo_adaptive_config_valid(&decoded));
     /* Both the early walking guard and final torque limiter include the
      * boundary itself, and reject the first representable test point beyond. */
-    const float cases[][3]={{-40,0,0},{90,0,0},{0,400,0},{0,-400,0},
-        {-40.01f,0,1},{90.01f,0,1},{0,400.01f,1},{0,-400.01f,1}};
+    const float cases[][3]={{-40,0,0},{90,0,0},{0,450,0},{0,-500,0},{0,600,0},{0,-600,0},
+        {-40.01f,0,1},{90.01f,0,1},{0,600.01f,1},{0,-600.01f,1}};
     for(unsigned k=0;k<sizeof(cases)/sizeof(cases[0]);k++) {
         exo_adaptive_engine_t boundary;exo_adaptive_output_t result;
         REQUIRE(exo_adaptive_engine_init(&boundary,&c));boundary.walking_mode=true;
@@ -24,8 +30,11 @@ int main(void) {
         REQUIRE(((faults&EXO_ADAPTIVE_FAULT_RANGE)!=0)==(cases[k][2]!=0));
     }
     uint32_t power_fault=0;
-    float power_limited=exo_adaptive_limit(&c.leg[0],15,15,0,400,.01f,&power_fault);
-    REQUIRE(power_fault==0&&power_limited>11.45f&&power_limited<11.47f);
+    float power_limited=exo_adaptive_limit(&c.leg[0],15,15,0,600,.01f,&power_fault);
+    REQUIRE(power_fault==0&&power_limited>7.63f&&power_limited<7.65f);
+    power_limited=exo_adaptive_limit(&c.leg[0],-15,-15,0,-600,.01f,&power_fault);
+    REQUIRE(power_fault==0&&power_limited< -7.63f&&power_limited> -7.65f);
+    REQUIRE(exo_adaptive_trial_preset().leg[0].maximum_velocity_deg_s==60);
     exo_adaptive_event_t event={.initialized=true,.previous_angle_deg=40,
         .trend=1,.peak_deg=40,.peak_us=1400000,.previous_event_us=1000000,
         .penultimate_event_us=100000,.last_event_us=1000000,.period_s=1,

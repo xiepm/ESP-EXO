@@ -2,6 +2,37 @@
 # 生成为 sdkconfig.h 中的 CONFIG_EXAMPLE_* 宏，再由 exo_config.c 统一读取。
 menu "Example Configuration"
 
+    config EXO_PHASE_ESTIMATOR_CONTROL
+        bool "Use event/geometry phase estimator for regular assistance"
+        default y
+        depends on EXO_ADAPTIVE_ASSIST_MODE
+        select EXO_OBSERVATION_SHADOW
+        help
+            Independent left/right fixed-lag phase and frequency estimation.
+            Geometry updates and flexion anchors share the monotonic clock.
+            Invalid estimates stop that side's assistance with no legacy phase
+            fallback. Disabling restores the legacy shared event/time authority.
+
+    config EXO_PHASE_DIRECT_REFERENCE
+        bool "Use internal phase directly; bypass phase readiness gates for testing"
+        default y
+        depends on EXO_PHASE_ESTIMATOR_CONTROL
+        help
+            Internal finite phase becomes the final reference, including
+            acquisition and event-wait intervals. Quality remains diagnostic.
+            Disables phase-layer motion and new-anchor permission gates.
+            START, emergency, feedback integrity and actuator limits remain.
+
+    config EXO_OBSERVATION_SHADOW
+        bool "Run event/time and geometric observation runtime"
+        default n
+        help
+            Observes the existing 100 Hz sensor snapshot and publishes an
+            independent diagnostic interface. With PHASE_ESTIMATOR_CONTROL off
+            this is shadow only; otherwise the layer-2 estimate is the sole
+            regular-assistance phase authority. Uses a bounded static history
+            sized for 100 Hz; hardware timing and calibration require validation.
+
     config EXO_BOARD_V21
         bool "exo_v2.1 onboard QMI8658A, QMC5883P and SMBus"
         default y if IDF_TARGET_ESP32S3

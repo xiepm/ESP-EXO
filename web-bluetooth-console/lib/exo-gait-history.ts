@@ -1,3 +1,5 @@
+import { gaitOriginForFirmware } from "./exo-gait-convention.ts";
+
 /** 日期记录在浏览器保存；它不发送 BLE 命令，也不参与主控实时控制。 */
 export type GaitRecordPoint = {
   recordId: string;
@@ -33,7 +35,7 @@ export type GaitRecord = {
   firmware: string;
   bootId: string;
   source: "BLE_STATUS_POLL";
-  phaseOrigin: "HIP_FLEXION_PEAK";
+  phaseOrigin: "HIP_FLEXION_PEAK" | "INITIAL_CONTACT_ESTIMATE" | "UNKNOWN";
   sampleCount: number;
   validGaitCount: number;
   runningCount: number;
@@ -60,7 +62,7 @@ export function createGaitRecord(
   return {
     id, date: gaitRecordDate(iso), startedIso: iso, updatedIso: iso,
     endedIso: null, endReason: null, kind, firmware, bootId,
-    source: "BLE_STATUS_POLL", phaseOrigin: "HIP_FLEXION_PEAK",
+    source: "BLE_STATUS_POLL", phaseOrigin: gaitOriginForFirmware(firmware)===3?"INITIAL_CONTACT_ESTIMATE":gaitOriginForFirmware(firmware)===1?"HIP_FLEXION_PEAK":"UNKNOWN",
     sampleCount: 0, validGaitCount: 0, runningCount: 0,
     leftMin: null, leftMax: null, rightMin: null, rightMax: null,
     cadenceSum: 0, cadenceCount: 0,
@@ -189,7 +191,7 @@ export function validateGaitBundle(value: unknown): {schemaVersion: 1; record: G
       !["observation", "movement", "engineering"].includes(record.kind) ||
       typeof record.firmware !== "string" || record.firmware.length > 24 || !/^0x[0-9a-f]{8}$/i.test(record.bootId) ||
       !Number.isFinite(Date.parse(record.startedIso)) || record.source !== "BLE_STATUS_POLL" ||
-      record.phaseOrigin !== "HIP_FLEXION_PEAK" || record.date !== gaitRecordDate(record.startedIso)) {
+      !["HIP_FLEXION_PEAK","INITIAL_CONTACT_ESTIMATE","UNKNOWN"].includes(record.phaseOrigin) || record.date !== gaitRecordDate(record.startedIso)) {
     throw new Error("记录格式、来源或日期无效");
   }
   let normalized = createGaitRecord(record.id, record.startedIso, record.firmware, record.bootId, record.kind);

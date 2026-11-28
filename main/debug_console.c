@@ -26,9 +26,13 @@
 #include "esp_rom_sys.h"
 #include "exo_feedback_recovery.h"
 #include "exo_board_status.h"
+#include "exo_body_record.h"
 #include "exo_assist.h"
 #include "exo_adaptive_runtime.h"
 #include "exo_afo_trace_wire.h"
+#if CONFIG_EXO_OBSERVATION_SHADOW
+#include "exo_observation_runtime.h"
+#endif
 #include "esp_app_desc.h"
 #include "exo_ble.h"
 #include "exo_config.h"
@@ -156,6 +160,8 @@ static void cmd_gait_status(int argc, char *argv[]);
 static void cmd_assist_status(int argc, char *argv[]);
 static void cmd_adaptive_status(int argc,char *argv[]);
 static void cmd_afo_trace(int argc,char *argv[]);
+static void cmd_body_record(int argc,char *argv[]);
+static void cmd_layer1(int argc,char *argv[]);
 static void cmd_bench_peak(int argc,char *argv[]);
 static void cmd_bench_peak_status(int argc,char *argv[]);
 static void cmd_bench_peak_trace(int argc,char *argv[]);
@@ -268,6 +274,8 @@ static const console_cmd_t s_cmd_table[] = {
 	 CONSOLE_CMD_ALWAYS_AVAILABLE, cmd_assist_status},
     {"adaptive_status","AFO/gaussian diagnostic snapshot; read only",0,CONSOLE_CMD_ALWAYS_AVAILABLE,cmd_adaptive_status},
     {"afo_trace","afo_trace <cursor>: schema1 USB diagnostics; read only",1,CONSOLE_CMD_ALWAYS_AVAILABLE,cmd_afo_trace},
+    {"body_record","body_record start|stop|status|session:cursor: 100Hz diagnostic recording only",1,CONSOLE_CMD_ALWAYS_AVAILABLE,cmd_body_record},
+    {"layer1","Read observation/phase/permission snapshot (no control action)",0,CONSOLE_CMD_ALWAYS_AVAILABLE,cmd_layer1},
     {"bench_peak","Prepare one secured-fixture pulse: <left|right> <signed Nm>; separate START",2,CONSOLE_CMD_MAINTENANCE,cmd_bench_peak},
     {"bench_peak_status","Read MCU-timed peak test result",0,CONSOLE_CMD_ALWAYS_AVAILABLE,cmd_bench_peak_status},
     {"bench_peak_trace","Read stopped 100Hz bounded pulse trace",0,CONSOLE_CMD_MAINTENANCE,cmd_bench_peak_trace},
@@ -1567,6 +1575,51 @@ static void cmd_adaptive_status(int argc,char *argv[]) {
             EXO_ADAPTIVE_ACTIVE_ALLOWED?(unsigned)EXO_ADAPTIVE_CONFIG_MAX_MNM:0U);
     }
 }
+static void cmd_layer1(int argc,char *argv[]) {
+    (void)argc;(void)argv;
+#if CONFIG_EXO_OBSERVATION_SHADOW
+    exo_observation_runtime_snapshot_t s;
+    if(!exo_observation_runtime_snapshot(&s)){debug_printf("LAYER1 waiting for snapshot\r\n");return;}
+    debug_printf("LAYER1 schema=%lu snapshot=%lu origin=HIP_FLEXION_PEAK us=%lu max_us=%lu\r\n",
+        (unsigned long)s.observation.schema,(unsigned long)s.observation.source_snapshot_sequence,
+        (unsigned long)s.execution_us,(unsigned long)s.maximum_execution_us);
+    for(unsigned i=0;i<2;i++){
+        const exo_motion_observation_side_t *o=&s.observation.side[i];
+        const exo_phase_estimate_side_t *e=&s.estimate.side[i];
+        const exo_phase_dynamics_t *d=&e->dynamics;
+        debug_printf("LAYER2_DYNAMIC %s flags=0x%x mode=%u df_hz_s=%.6f spread_hz=%.6f uncertainty=%.6f horizon_us=%lu event_residual_age_us=%lu geometry_residual_age_us=%lu delay_us=%lu event_rms=%.6f geometry_rms=%.6f debt=%.6f\r\n",
+            i?"right":"left",(unsigned)d->flags,(unsigned)d->mode,(double)d->frequency_rate_hz_s,
+            (double)d->frequency_spread_hz,(double)d->phase_uncertainty_01,(unsigned long)d->prediction_horizon_us,
+            (unsigned long)d->event_residual_age_us,(unsigned long)d->geometry_residual_age_us,
+            (unsigned long)d->event_confirmation_delay_us,(double)d->event_residual_rms_01,
+            (double)d->geometry_residual_rms_01,(double)d->correction_debt_01);
+        debug_printf("LAYER2 %s p=%.6f f_hz=%.6f valid=%u predicted=%u state=%u target_us=%lld observation_us=%lld anchor_us=%lld rejects=0x%lx\r\n",
+            i?"right":"left",(double)e->phase_01,(double)e->frequency_hz,(unsigned)e->valid,
+            (unsigned)e->predicted,(unsigned)e->state,(long long)e->phase_timestamp_us,
+            (long long)e->last_observation_us,(long long)e->anchor_us,(unsigned long)e->rejection_flags);
+#if CONFIG_EXO_PHASE_ESTIMATOR_CONTROL
+        debug_printf("PHASE_CONTROL %s motion=%u phase_permit=%u inhibit=0x%lx epoch=%lu\r\n",
+            i?"right":"left",(unsigned)s.control.side[i].motion,(unsigned)s.control.side[i].assist_allowed,
+            (unsigned long)s.control.side[i].inhibit_reasons,(unsigned long)s.control.permit_epoch);
+#endif
+        debug_printf("LAYER1 %s time=%.6f valid=%u age_us=%lu geometry=%.6f valid=%u age_us=%lu T=%.6f q_time=%.3f q_geometry=%.3f flags=0x%lx\r\n",
+            i?"right":"left",(double)o->phase_time.phase_01,(unsigned)o->phase_time.valid,
+            (unsigned long)o->phase_time.age_us,(double)o->phase_geometry.phase_01,(unsigned)o->phase_geometry.valid,
+            (unsigned long)o->phase_geometry.age_us,(double)o->phase_time.period_s,
+            (double)o->observation_quality.time,(double)o->observation_quality.geometry,
+            (unsigned long)o->observation_quality.rejection_flags);
+        if(o->event_package.own.confirmed)debug_printf("LAYER1 event side=%u id=%llu kind=%u accepted=%u cross=%u quality=%.3f\r\n",
+            i,(unsigned long long)o->event_package.own.id,(unsigned)o->event_package.own.kind,
+            (unsigned)o->event_package.own.accepted,(unsigned)o->event_package.contralateral_available,
+            (double)o->event_package.combined_quality);
+    }
+#else
+    debug_printf("LAYER1 disabled: build with CONFIG_EXO_OBSERVATION_SHADOW=y\r\n");
+#endif
+}
+
+#include "exo_body_console.inc"
+
 static void cmd_afo_trace(int argc,char *argv[]) {
     if(argc!=2)return;
     errno=0;char *end=NULL;unsigned long parsed=strtoul(argv[1],&end,10);
@@ -2111,6 +2164,8 @@ static void cmd_ble_status(int argc, char *argv[]) {
 		(unsigned long)snapshot.telemetry_submit_failure_count);
 
 	/* BLE snapshot 以帧计数；遥测模块的 queue/drop 则以完整采样点计数。 */
+    debug_printf("  Detail incomplete: %lu samples (waveform loss counted separately)\r\n",
+        (unsigned long)snapshot.telemetry_detail_incomplete_count);
 	exo_telemetry_status_t telemetry;
 	if (exo_telemetry_get_status(&telemetry)) {
 		debug_printf(
@@ -2306,6 +2361,26 @@ static void console_process_line(char *line) {
 	xSemaphoreGive(s_cmd_mutex);
 }
 
+/* Never called by CAN RX/control: USB writes can block for 50 ms. */
+static void drain_rx_notice(void) {
+    rs01_rx_notice_t n; uint32_t dropped=0;
+    bool present=rs01_pop_rx_notice(&n,&dropped);
+    if (dropped) debug_printf("RX diagnostics overflow: %lu log entries (feedback unaffected)\r\n",(unsigned long)dropped);
+    if (!present) return;
+    const twai_message_t *f=&n.frame;
+    debug_printf("RX_NOTICE t=%lld event=%u actuator=%u error=%d id=0x%08lX flags=0x%lX dlc=%u data=",
+        (long long)n.timestamp_us,(unsigned)n.event,(unsigned)n.actuator,(int)n.error,
+        (unsigned long)f->identifier,(unsigned long)f->flags,(unsigned)f->data_length_code);
+    for (unsigned i=0;i<f->data_length_code && i<8;i++) debug_printf("%02X",f->data[i]);
+    if (n.event==RS01_RX_EVENT_PARAMETER) {
+        uint32_t raw=(uint32_t)f->data[4]|((uint32_t)f->data[5]<<8)|((uint32_t)f->data[6]<<16)|((uint32_t)f->data[7]<<24);
+        float value; memcpy(&value,&raw,sizeof(value));
+        debug_printf(" index=0x%04X raw=0x%08lX uint=%lu float=%g",
+            f->data[0]|(f->data[1]<<8),(unsigned long)raw,(unsigned long)raw,(double)value);
+    }
+    debug_printf("\r\n");
+}
+
 static void uart_console_task(void *arg) {
 	/*
 	 * 任务逐字符读取标准输入并拼成固定长度行，不使用动态内存。遇到超长行后丢弃
@@ -2319,6 +2394,7 @@ static void uart_console_task(void *arg) {
 	debug_printf("Type 'help' and press Enter for the command list.\r\n");
 
 	while (1) {
+        drain_rx_notice();
 		/* stdin 暂无字符时可能返回 EOF；清除标志并休眠 10 ms，避免空转。 */
 		int input = fgetc(stdin);
 		if (input == EOF) {

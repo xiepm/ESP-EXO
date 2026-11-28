@@ -1,0 +1,17 @@
+{
+  "pass": true,
+  "hardware": false,
+  "checks": [
+    "missing first frame: auto resubscribe and real samples received",
+    "rendered waveform and values advance",
+    "device unexpectedly stops stream: automatic recovery despite IMU polling",
+    "pause visible; resume displays newest data",
+    "recording preserves samples before and after stream recovery",
+    "manual stop remains stopped",
+    "permanent missing data: stop after two recovery attempts",
+    "parser failure is visible",
+    "disconnect and reconnect resume live display"
+  ],
+  "starts": 7,
+  "errors": []
+}
