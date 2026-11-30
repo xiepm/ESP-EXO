@@ -1,5 +1,6 @@
 "use client";
 import { TelemetryWatchdog } from "@/lib/exo-telemetry-watchdog";
+import {telemetryPlan,canFallbackTelemetry} from "@/lib/exo-telemetry-plan";
 import { TelemetryCaptureBuffer } from "@/lib/exo-telemetry-buffer";
 import {supportsTelemetryBatch,supportsControlHealth} from "@/lib/exo-telemetry-capabilities";
 import { gaitOriginForFirmware, GAIT_PHASE_REFERENCE } from "@/lib/exo-gait-convention";
@@ -643,6 +644,8 @@ export default function ExoConsolePage() {
     WALKING_SCOPE_MASK,
   );
   const [telemetryAutoStart, setTelemetryAutoStart] = useState(true);
+  const [telemetryRecoveryLevel,setTelemetryRecoveryLevel]=useState(0);
+  const telemetryRecoveryLevelRef=useRef(0);
   const [scopeWindowSeconds, setScopeWindowSeconds] = useState(10);
   const [scopeAutoScale, setScopeAutoScale] = useState(true);
   const [scopeShowLeft, setScopeShowLeft] = useState(true);
@@ -786,6 +789,7 @@ export default function ExoConsolePage() {
     setTelemetrySamples([]);
     telemetryLastReceivedRef.current = null;
     telemetryWatchdogRef.current=new TelemetryWatchdog();
+    telemetryRecoveryLevelRef.current=0;setTelemetryRecoveryLevel(0);
     setTelemetryReceiveError("");
     telemetryDirtyRef.current = false;
     setLastTelemetryReceivedMs(null);
@@ -2547,12 +2551,19 @@ export default function ExoConsolePage() {
     if (!assessDeviceCompatibility(infoRef.current).accepted)
       throw new Error("当前设备协议或固件身份未通过兼容性核对，不能开启遥测");
 
+    let level=recovery&&telemetryWatchdogRef.current.attempts>0
+      ?Math.max(telemetryRecoveryLevelRef.current,telemetryWatchdogRef.current.attempts):0;
     telemetryWatchdogRef.current.start(Date.now(),recovery);
     setTelemetryReceiveError("");
     if(recovery) {
       const generation=connectionGenerationRef.current,characteristic=telemetryRef.current;
       const validate=()=>{if(!connectedRef.current||generation!==connectionGenerationRef.current||telemetryRef.current!==characteristic)throw new Error("采集恢复已取消：蓝牙会话改变");};
       const subscription=enqueueBleOperation(queueRef.current,validate,async()=>{
+        // startNotifications alone can reuse an already-active browser subscription.
+        if(characteristic.stopNotifications) {
+          await withGattStageTimeout(characteristic.stopNotifications(),"解除旧遥测订阅",4000);
+          validate();
+        }
         await withGattStageTimeout(characteristic.startNotifications(),"恢复遥测订阅",4000);
         validate();
       });
@@ -2562,44 +2573,49 @@ export default function ExoConsolePage() {
         throw caught;
       }
     }
-    const phaseCapability=await transact(Opcode.GET_PHASE_STREAM,undefined,"GET_PHASE_STREAM");
-    const phaseSupported=phaseCapability.kind==='ack'&&phaseCapability.result===0&&(phaseCapability.detail&1)!==0;
-    setPhaseStreamStatus(phaseSupported?'enabled':phaseCapability.kind==='ack'&&phaseCapability.result===0?'disabled':'unsupported');
-    setPhaseObservationSchema(phaseSupported&&phaseCapability.kind==='ack'?(phaseCapability.detail&2?2:1):null);
-    setPhaseEstimatorControl(phaseSupported&&phaseCapability.kind==='ack'&&(phaseCapability.detail&4)!==0);
-    const traceSupported=phaseSupported&&phaseCapability.kind==='ack'&&(phaseCapability.detail&8)!==0;
-    setPhaseTraceSchema(traceSupported&&phaseCapability.kind==='ack'?(phaseCapability.detail&32?3:phaseCapability.detail&16?2:1):null);
+    // The final recovery path must not depend on optional phase diagnostics.
+    const phaseCapability=level<2?await transact(Opcode.GET_PHASE_STREAM,undefined,"GET_PHASE_STREAM"):null;
+    const phaseSupported=phaseCapability?.kind==='ack'&&phaseCapability.result===0&&(phaseCapability.detail&1)!==0;
+    setPhaseStreamStatus(phaseSupported?'enabled':phaseCapability?.kind==='ack'&&phaseCapability.result===0?'disabled':'unsupported');
+    if(phaseCapability)setPhaseObservationSchema(phaseSupported&&phaseCapability?.kind==='ack'?(phaseCapability.detail&2?2:1):null);
+    if(phaseCapability)setPhaseEstimatorControl(phaseSupported&&phaseCapability?.kind==='ack'&&(phaseCapability.detail&4)!==0);
+    const traceSupported=phaseSupported&&phaseCapability?.kind==='ack'&&(phaseCapability.detail&8)!==0;
+    setPhaseTraceSchema(traceSupported&&phaseCapability?.kind==='ack'?(phaseCapability.detail&32?3:phaseCapability.detail&16?2:1):null);
     const traceEnabled=traceSupported&&(telemetryChannelMask&TelemetryChannel.GAIT_PHASE)!==0;
     const effectiveRate=traceEnabled&&telemetryRateHz===20?10:assistDiagnosticEnabled&&supportsAssistDiagnostic(infoRef.current)&&telemetryRateHz===20?10:telemetryRateHz;
     if(effectiveRate!==telemetryRateHz)setTelemetryRateHz(effectiveRate);
-    const payload = encodeTelemetryStartPayload({
-      rateHz: effectiveRate,
+    const requested = {
+      rateHz: effectiveRate as 5|10|20,
       channelMask: telemetryChannelMask,
       batchNotifications: supportsTelemetryBatch(infoRef.current),
       assistDiagnostics:!traceEnabled&&assistDiagnosticEnabled&&supportsAssistDiagnostic(infoRef.current),
       phaseTrace:traceEnabled,
-      auxiliaryAfo:traceEnabled&&phaseCapability.kind==='ack'&&(phaseCapability.detail&64)!==0,
+      auxiliaryAfo:traceEnabled&&phaseCapability?.kind==='ack'&&(phaseCapability.detail&64)!==0,
       observationPhases:phaseSupported&&(telemetryChannelMask&TelemetryChannel.GAIT_PHASE)!==0,
-    });
+    };
     // 先重置组装统计，首帧可能早于ACK到达，不能在ACK之后再把它删掉。
     telemetryAccumulatorRef.current.reset();
     telemetryLastReceivedRef.current=null;
     setLastTelemetryReceivedMs(null);
     telemetryAutoAttemptRef.current=connectionGenerationRef.current;
-    const ack = responseOfKind(
-      await transact(
-        Opcode.START_TELEMETRY,
-        payload,
-        "START_TELEMETRY",
-      ),
-      "ack",
-    );
+    let plan=telemetryPlan(requested,level);
+    let ack=responseOfKind(await transact(Opcode.START_TELEMETRY,
+      encodeTelemetryStartPayload(plan),"START_TELEMETRY"),"ack");
+    if(canFallbackTelemetry(ack.result,level)) {
+      appendLog("system",`扩展遥测被设备拒绝（${ack.result}），改用 5 Hz 基础波形。`);
+      level=2;plan=telemetryPlan(requested,level);
+      ack=responseOfKind(await transact(Opcode.START_TELEMETRY,
+        encodeTelemetryStartPayload(plan),"START_TELEMETRY 基础波形"),"ack");
+    }
     requireSuccessfulConfigAck(ack, "开始遥测");
     const verified = await queryTelemetryStatus();
-    if (!verified.streaming || verified.rateHz !== effectiveRate ||
-        verified.channelMask !== telemetryChannelMask) {
+    if (!verified.streaming || verified.rateHz !== plan.rateHz ||
+        verified.channelMask !== plan.channelMask) {
       throw new Error("START_TELEMETRY ACK 成功，但设备有效遥测配置与请求不一致");
     }
+    telemetryRecoveryLevelRef.current=level;setTelemetryRecoveryLevel(level);
+    if(!plan.observationPhases)setPhaseStreamStatus("disabled");
+    if(!plan.phaseTrace)setPhaseTraceSchema(null);
 
     setTelemetryStats(telemetryAccumulatorRef.current.snapshotStats());
     if(!recovery) {
@@ -3875,6 +3891,11 @@ export default function ExoConsolePage() {
           <label className="scope-check right"><input type="checkbox" checked={scopeShowRight} onChange={e=>setScopeShowRight(e.target.checked)}/>RIGHT 右髋</label>
           <label className="scope-check"><input type="checkbox" checked={telemetryAutoStart} onChange={e=>{telemetryAutoAttemptRef.current=null;setTelemetryAutoStart(e.target.checked);}}/>进入实时页自动采集</label>
         </div>
+        <p className="exo-scope-hint" role="status">本次采集：{telemetryStats.packetCount} 个波形包 · {telemetryStats.uniqueSampleCount} 个采样时刻</p>
+        {telemetryRecoveryLevel>0&&<div className="exo-operation-note" role="status">
+          <span>{telemetryRecoveryLevel===1?"已减轻遥测负载：暂停辅助 AFO 详细分包，继续接收主相位和助力波形。":"当前使用 5 Hz 基础波形：角度、角速度、最终相位、置信度及助力按所选通道显示；内部相位、A/B 与辅助 AFO 追溯暂不可用。"} 助力运行设置未改变。</span>
+          <button className="exo-button secondary" disabled={!connected||!!operation||!telemetryCharacteristicReady} onClick={()=>{telemetryWatchdogRef.current.attempts=0;void runOperation("重试完整遥测",()=>startTelemetry(true));}}>重试完整遥测</button>
+        </div>}
         {telemetryReceiveError&&<p className="exo-inline-warning" role="alert">{telemetryReceiveError}</p>}
         {telemetryDisplayPaused&&<button className="exo-button primary" onClick={()=>{telemetryDisplayPausedRef.current=false;setTelemetryDisplayPaused(false);setTelemetrySamples(telemetryCaptureRef.current.recent(SCOPE_BUFFER_SAMPLES));}}>继续显示最新波形</button>}
         {connected&&hasTelemetryStream&&["stale","waiting","stopped"].includes(scopeReception)&&<div className="exo-operation-note" role="status">

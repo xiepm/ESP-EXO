@@ -22,7 +22,7 @@ const page=await browser.newPage({viewport:{width:1440,height:1100}}),errors=[],
 page.on('pageerror',e=>errors.push(e.message));
 try {
  await page.addInitScript(({payloads})=>{
-  const t=window.testBle={writes:[],stream:false,starts:0,subscriptions:0,blocked:true,permanent:false,seq:0};
+  const t=window.testBle={writes:[],stream:false,starts:0,subscriptions:0,blocked:true,permanent:false,seq:0,rate:10,mask:127};
   class C extends EventTarget {
    async startNotifications(){if(this===telemetry)t.subscriptions++;return this;}
    async stopNotifications(){return this;}
@@ -32,9 +32,9 @@ try {
     await new Promise(resolve=>setTimeout(resolve,35));
     if(op===39){const b=new Uint8Array(16),v=new DataView(b.buffer);b.set([r[4],15,5,0]);[t.seq/10,-20,60].forEach((x,i)=>v.setFloat32(4+i*4,x,true));p=[...b];}
     else if(payloads[op]){p=[...payloads[op]];if([3,5,9,30,36].includes(op))p[0]=r[4];}
-    else if(op===23){t.starts++;t.stream=true;t.seq=0;if(t.starts>1&&!t.permanent)t.blocked=false;p=[0,1,0,0];}
+    else if(op===23){t.starts++;t.stream=true;t.seq=0;t.rate=r[4];t.mask=r[5]+256*r[6];if(t.starts>1&&!t.permanent)t.blocked=false;p=[0,1,0,0];}
     else if(op===24){t.stream=false;p=[0,1,0,0];}
-    else if(op===8)p=[t.stream?1:0,10,127,0,t.starts,0,0,0,0,0,0,0,0,0,0,32];
+    else if(op===8)p=[t.stream?1:0,t.rate,t.mask&127,0,t.starts,0,0,0,0,0,0,0,0,0,0,32];
     else if(op===44)p=[0,1,0,127];
     else throw new Error('Unexpected command '+op);
     const reply=Uint8Array.of(1,op|128,id,p.length,...p);response.value=new DataView(reply.buffer);response.dispatchEvent(new Event('characteristicvaluechanged'));
@@ -46,7 +46,7 @@ try {
    if(!device.gatt.connected||!t.stream||t.blocked||t.permanent)return;t.seq++;
    const batch=new Uint8Array(7*20);
    for(let i=0;i<7;i++){const b=batch.subarray(i*20,(i+1)*20),v=new DataView(b.buffer,b.byteOffset,b.byteLength);
-    b.set([1,1,i+1,19]);v.setUint16(4,t.starts,true);v.setUint32(6,t.seq,true);v.setUint32(10,t.seq*100,true);v.setInt16(16,Math.round(1000*Math.sin(t.seq/10)),true);v.setInt16(18,Math.round(1000*Math.cos(t.seq/10)),true);
+    b.set([1,1,1<<i,19]);v.setUint16(4,t.starts,true);v.setUint32(6,t.seq,true);v.setUint32(10,t.seq*(1000/t.rate),true);v.setInt16(16,Math.round(1000*Math.sin(t.seq/10)),true);v.setInt16(18,Math.round(1000*Math.cos(t.seq/10)),true);
    }
    telemetry.value=new DataView(batch.buffer);telemetry.dispatchEvent(new Event('characteristicvaluechanged'));
   },100);
@@ -103,7 +103,7 @@ try {
  checks.push('permanent missing data: stop after two recovery attempts');
  await page.evaluate(()=>window.testBle.malformed());
  await live.getByText(/收到遥测但解析失败/).waitFor();checks.push('parser failure is visible');
- await page.evaluate(()=>{window.testBle.permanent=false;});
+ await page.evaluate(()=>{window.testBle.permanent=false;window.testBle.blocked=true;});
  await page.getByRole('button',{name:'重新建立实时采集',exact:true}).click();
  await live.getByText('LIVE · 数据更新中',{exact:true}).waitFor();
  await page.waitForTimeout(300);assert.equal(await live.getByText(/收到遥测但解析失败/).count(),0);
